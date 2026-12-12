@@ -538,8 +538,14 @@ function normalizePoint(raw) {
   };
 }
 
-function applyFix(car, point, sections, { detect = true, updateLast = true } = {}) {
-  car.tracking = true;
+function applyFix(
+  car,
+  point,
+  sections,
+  { detect = true, updateLast = true, resumeTracking = true } = {}
+) {
+  // Trail catch-up must not resurrect a car after Stop (APK flushed trail after stop).
+  if (resumeTracking) car.tracking = true;
   if (updateLast) {
     // Prefer GPS speed; use displacement when speed is missing or under-reports
     // so blue (stopped) always returns to green once the car moves again.
@@ -895,15 +901,25 @@ app.post(
       return res.status(400).json({ error: "Invalid coordinates." });
     }
 
+    const trailOnly = Boolean(req.body.trailOnly);
     const { sections } = await liveSections();
+    // If the crew already stopped, ignore leftover trail uploads so HQ stays STOPPED.
+    if (trailOnly && !car.tracking) {
+      const stopLock = (await readLiveStopLock()).required;
+      return res.json({
+        ...pingPayload(car, sections, stopLock),
+        accepted: 0,
+        ignored: true,
+      });
+    }
     for (let i = 0; i < points.length; i += 1) {
       const isNewest = i === points.length - 1;
-      // Always jump HQ to the newest point in the batch (stale-ts guard prevents
-      // going backwards). Blocking last updates on trailOnly left the marker
-      // frozen ~30s behind whenever live ping lagged behind catch-up.
+      // Live tip uses /api/ping. Trail-only batches only build the route — they
+      // must not move the marker or set tracking=true after Stop.
       applyFix(car, points[i], sections, {
-        detect: isNewest,
-        updateLast: isNewest,
+        detect: !trailOnly && isNewest,
+        updateLast: !trailOnly && isNewest,
+        resumeTracking: !trailOnly,
       });
     }
     car.reconnectRequested = null;

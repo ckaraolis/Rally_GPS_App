@@ -210,13 +210,13 @@ class TrackingService : Service() {
         FixQueue.flushToDisk(this)
         val current = session
         val client = api
-        // Flush any leftover points quietly — never rebroadcast tracking=true after stop.
+        // Flush the live tip only, then stop. Do NOT trail-catch-up after stop —
+        // those batches were re-opening tracking on HQ while the phone looked off.
         if (current != null && client != null) {
             executor.execute {
                 flushNewest(broadcastStatus = false)
                 runCatching { client.stop(current.id, current.token, code) }
             }
-            trailExecutor.execute { flushTrailCatchUp(broadcastStatus = false) }
         }
         broadcast(tracking = false)
         stopForeground(STOP_FOREGROUND_REMOVE)

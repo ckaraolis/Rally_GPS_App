@@ -1073,6 +1073,7 @@ async function applyLocalStop() {
   sectionType = null;
   sectionLabel = null;
   bgFixesWhileHidden = 0;
+  saveQueue([]);
   setTrackingWanted(false);
   hideCrewAlert();
   hideRedFlagAlert();

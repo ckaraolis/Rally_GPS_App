@@ -666,7 +666,9 @@ async function refresh() {
     mapModeHint.textContent = "No LIVE rally. Cars stay in the list but are hidden on the map until you go live.";
   }
   renderList(latestCars);
-  renderMap(showOnMap ? latestCars : []);
+  // Stopped cars stay in the list as STOPPED but leave the live map.
+  const mapCars = showOnMap ? latestCars.filter((car) => car.tracking && car.last) : [];
+  renderMap(mapCars);
   // Do not await trails here — that blocked the next /api/cars poll and lagged markers.
   return showOnMap;
   })();
@@ -1625,7 +1627,10 @@ function renderMap(cars) {
       } else if (prev && map) {
         const distM = map.distance(prev, L.latLng(lat, lon));
         const speed = Number(car.last.speed);
-        const moving = Number.isFinite(speed) && speed > 0.5;
+        const glide = Number(car.last.glide);
+        const moving =
+          (Number.isFinite(speed) && speed > 0.5) ||
+          (Number.isFinite(glide) && glide > 0.5);
         if (!moving && distM < 3) {
           lat = prev.lat;
           lon = prev.lng;
