@@ -252,7 +252,8 @@ function isLive(car) {
   return Date.now() - car.last.ts < STALE_MS;
 }
 
-const STOPPED_SPEED_MPS = 1.2;
+// ~2.5 km/h — phones/Garmin often report 0 while rolling; displacement fills the gap.
+const STOPPED_SPEED_MPS = 0.7;
 const MOTION_COLORS = {
   sos: "#ff1a1a",
   moving: "#22c55e",
@@ -267,11 +268,12 @@ const MOTION_KML_ICONS = {
 
 function carMotion(car) {
   if (car.crewStatus?.status === "sos") return "sos";
-  // Recomputed on every /api/cars poll from the latest fix — not a sticky flag.
+  // Prefer GPS/inferred speed on last; glide is displacement-based when GPS speed lies.
   const speed = Number(car.last?.speed);
-  if (!Number.isFinite(speed)) return "stopped";
-  // Road or stage: stopped → blue; moving → green. SOS stays red.
-  return speed > STOPPED_SPEED_MPS ? "moving" : "stopped";
+  if (Number.isFinite(speed) && speed > STOPPED_SPEED_MPS) return "moving";
+  const glide = Number(car.last?.glide);
+  if (Number.isFinite(glide) && glide > STOPPED_SPEED_MPS) return "moving";
+  return "stopped";
 }
 
 function motionColor(motion) {
@@ -547,6 +549,8 @@ function applyFix(car, point, sections, { detect = true, updateLast = true } = {
     if (prev && Number.isFinite(prev.ts) && point.ts + 300 < prev.ts) {
       updateLast = false;
     } else {
+      let glide = Number(prev?.glide);
+      if (!Number.isFinite(glide)) glide = 0;
       if (
         prev &&
         Number.isFinite(prev.lat) &&
@@ -554,34 +558,36 @@ function applyFix(car, point, sections, { detect = true, updateLast = true } = {
         Number.isFinite(prev.ts)
       ) {
         const dtSec = (point.ts - prev.ts) / 1000;
-        if (dtSec > 0.5 && dtSec < 30) {
+        // Wider window: APK catch-up / slow data often lands 2–60s apart.
+        if (dtSec > 0.3 && dtSec < 90) {
           const distM = haversineMeters(prev, point);
-          if (distM >= 8) {
+          if (distM >= 3) {
             const inferred = distM / dtSec;
+            glide = inferred;
             if (
               speed == null ||
-              (Number.isFinite(speed) &&
-                speed <= STOPPED_SPEED_MPS &&
-                inferred > STOPPED_SPEED_MPS)
+              (Number.isFinite(speed) && speed <= STOPPED_SPEED_MPS)
             ) {
               speed = inferred;
             }
           } else if (speed == null) {
-            // No GPS speed and only jitter — treat as stopped, not "unknown".
             speed = 0;
+            glide = 0;
+          } else {
+            // Decay glide when GPS is jittering in place.
+            glide = Math.min(glide, speed);
           }
         }
       }
       let lat = point.lat;
       let lon = point.lon;
-      // Ignore only tiny GPS wobble when clearly stopped. A wide accuracy-based
-      // hold (up to 15m) left LIVE cars "updating" on the clock but stuck on
-      // the map whenever the phone under-reported speed.
+      // Ignore only tiny GPS wobble when clearly stopped.
       if (prev && Number.isFinite(prev.lat) && Number.isFinite(prev.lon)) {
         const distM = haversineMeters(prev, point);
         const moving =
           (Number.isFinite(speed) && speed > STOPPED_SPEED_MPS) ||
-          (Number.isFinite(prev.speed) && prev.speed > STOPPED_SPEED_MPS);
+          (Number.isFinite(prev.speed) && prev.speed > STOPPED_SPEED_MPS) ||
+          glide > STOPPED_SPEED_MPS;
         if (!moving && distM < 3) {
           lat = prev.lat;
           lon = prev.lon;
@@ -592,6 +598,7 @@ function applyFix(car, point, sections, { detect = true, updateLast = true } = {
         lon,
         heading: point.heading,
         speed: speed == null ? null : Math.max(0, speed),
+        glide: Math.max(0, glide),
         accuracy: point.accuracy,
         ts: point.ts,
       };

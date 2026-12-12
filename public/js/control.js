@@ -20,7 +20,7 @@ let selectedRallyId = sessionStorage.getItem("rallyRouteId") || null;
 let rallyCache = [];
 let lastRouteRallyId = null;
 
-const STOPPED_SPEED_MPS = 1.2;
+const STOPPED_SPEED_MPS = 0.7;
 const MOTION_COLORS = {
   sos: "#ff1a1a",
   moving: "#22c55e",
@@ -34,8 +34,10 @@ function carMotion(car) {
     return car.motion;
   }
   const speed = Number(car.last?.speed);
-  const moving = Number.isFinite(speed) && speed > STOPPED_SPEED_MPS;
-  return moving ? "moving" : "stopped";
+  if (Number.isFinite(speed) && speed > STOPPED_SPEED_MPS) return "moving";
+  const glide = Number(car.last?.glide);
+  if (Number.isFinite(glide) && glide > STOPPED_SPEED_MPS) return "moving";
+  return "stopped";
 }
 
 function markerColor(car) {
