@@ -574,24 +574,17 @@ function applyFix(car, point, sections, { detect = true, updateLast = true } = {
       }
       let lat = point.lat;
       let lon = point.lon;
-      // Only hold position while clearly stopped — never while moving, or HQ
-      // lags behind the real car (looked like ~30s delay after today's harden).
+      // Ignore only tiny GPS wobble when clearly stopped. A wide accuracy-based
+      // hold (up to 15m) left LIVE cars "updating" on the clock but stuck on
+      // the map whenever the phone under-reported speed.
       if (prev && Number.isFinite(prev.lat) && Number.isFinite(prev.lon)) {
         const distM = haversineMeters(prev, point);
         const moving =
           (Number.isFinite(speed) && speed > STOPPED_SPEED_MPS) ||
           (Number.isFinite(prev.speed) && prev.speed > STOPPED_SPEED_MPS);
-        if (!moving) {
-          const acc = Math.max(
-            Number(point.accuracy) || 0,
-            Number(prev.accuracy) || 0,
-            3,
-          );
-          const minMoveM = Math.max(5, Math.min(acc * 1.25, 15));
-          if (distM < minMoveM) {
-            lat = prev.lat;
-            lon = prev.lon;
-          }
+        if (!moving && distM < 3) {
+          lat = prev.lat;
+          lon = prev.lon;
         }
       }
       car.last = {

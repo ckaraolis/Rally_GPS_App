@@ -166,7 +166,8 @@ class RallyApi(baseUrl: String) {
             .post(payload)
             .build()
 
-        client.newCall(request).execute().use { response ->
+        // Live client — must not share the 25s trail timeout or flag polls stall GPS.
+        liveClient.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
             val json = runCatching { JSONObject(text) }.getOrElse { JSONObject() }
             if (!response.isSuccessful) {

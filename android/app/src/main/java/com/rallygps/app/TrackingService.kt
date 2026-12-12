@@ -50,7 +50,8 @@ class TrackingService : Service() {
     private val pollRunnable = object : Runnable {
         override fun run() {
             pollAndRefresh()
-            handler.postDelayed(this, 1000L)
+            // 2s is enough for flags; 1s polls were stacking on the live GPS thread.
+            handler.postDelayed(this, 2000L)
         }
     }
 
@@ -186,7 +187,7 @@ class TrackingService : Service() {
             fused.requestLocationUpdates(request, locationCallback, Looper.getMainLooper())
             broadcast(tracking = true)
             handler.removeCallbacks(pollRunnable)
-            handler.postDelayed(pollRunnable, 1000L)
+            handler.postDelayed(pollRunnable, 2000L)
             executor.execute { flushNewest() }
             trailExecutor.execute { flushTrailCatchUp() }
         } catch (error: SecurityException) {
@@ -240,7 +241,8 @@ class TrackingService : Service() {
         if (wakeLock?.isHeld != true) acquireWakeLock()
         val current = session ?: return
         val client = api ?: return
-        executor.execute {
+        // Never use the live GPS executor here — a slow /api/poll blocked pings ~20s.
+        urgentExecutor.execute {
             if (!running) return@execute
             val poll = runCatching { client.poll(current.id, current.token) }.getOrNull()
             handler.post {
@@ -258,7 +260,10 @@ class TrackingService : Service() {
                         stopLock = poll.stopLock
                     )
                 }
-                sendFreshFix()
+            }
+            // Keep a live tip flowing even if FusedLocation callbacks pause briefly.
+            if (running) {
+                handler.post { sendFreshFix() }
             }
         }
     }

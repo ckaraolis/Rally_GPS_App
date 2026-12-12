@@ -1616,7 +1616,7 @@ function renderMap(cars) {
       const marker = markers.get(car.id);
       const prev = marker.getLatLng();
       const prevTs = Number(marker._rallyTs) || 0;
-      // Skip only clearly-stale or stopped wobble — never hold back a moving car.
+      // Skip only clearly-stale or sub-3m stopped wobble — never hold a real move.
       if (ts && prevTs && ts + 300 < prevTs) {
         lat = prev.lat;
         lon = prev.lng;
@@ -1624,7 +1624,7 @@ function renderMap(cars) {
         const distM = map.distance(prev, L.latLng(lat, lon));
         const speed = Number(car.last.speed);
         const moving = Number.isFinite(speed) && speed > 0.5;
-        if (!moving && distM < 5) {
+        if (!moving && distM < 3) {
           lat = prev.lat;
           lon = prev.lng;
           if (ts > prevTs) marker._rallyTs = ts;
