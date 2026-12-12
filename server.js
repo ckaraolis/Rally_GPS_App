@@ -1003,6 +1003,7 @@ app.post(
       noteStopCodeSuccess(car.id);
     }
     car.tracking = false;
+    car.reconnectRequested = null;
     await store.saveCar(car);
     res.json({ ok: true });
   })
