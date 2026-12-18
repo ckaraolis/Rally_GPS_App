@@ -46,6 +46,12 @@ class TrackingService : Service() {
     @Volatile private var flushingTrail = false
     @Volatile private var pendingLiveFlush = false
     @Volatile private var running = false
+    /** When true, only provider "racebox" may update the live HQ tip. */
+    @Volatile private var usingRaceBox = false
+    private var raceBoxClient: RaceBoxBleClient? = null
+    private var lastRaceFixLat: Double? = null
+    private var lastRaceFixLon: Double? = null
+    private var lastRaceFixAt = 0L
 
     private val pollRunnable = object : Runnable {
         override fun run() {
@@ -64,7 +70,7 @@ class TrackingService : Service() {
 
     private val locationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
-            if (!running) return
+            if (!running || usingRaceBox) return
             val location = result.lastLocation ?: return
             lastLocation = location
             val heading = if (location.hasBearing()) location.bearing else null
@@ -175,6 +181,17 @@ class TrackingService : Service() {
         acquireWakeLock()
         registerNetworkCallback()
 
+        if (SessionStore.raceBoxGpsEnabled(this)) {
+            startRaceBoxGps()
+        } else {
+            startPhoneGps()
+        }
+    }
+
+    private fun startPhoneGps() {
+        usingRaceBox = false
+        raceBoxClient?.stop()
+        raceBoxClient = null
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)
             .setMinUpdateIntervalMillis(500L)
             .setMinUpdateDistanceMeters(0f)
@@ -185,7 +202,7 @@ class TrackingService : Service() {
 
         try {
             fused.requestLocationUpdates(request, locationCallback, Looper.getMainLooper())
-            broadcast(tracking = true)
+            broadcast(tracking = true, raceBoxMode = false, raceBoxLinked = false)
             handler.removeCallbacks(pollRunnable)
             handler.postDelayed(pollRunnable, 2000L)
             executor.execute { flushNewest() }
@@ -199,12 +216,79 @@ class TrackingService : Service() {
         }
     }
 
+    private fun startRaceBoxGps() {
+        usingRaceBox = true
+        // Phone GNSS must stay off — a cached fused fix stamped with Date.now()
+        // was winning HQ "just now" while the pin sat minutes behind the RaceBox trail.
+        fused.removeLocationUpdates(locationCallback)
+        raceBoxClient?.stop()
+        val client = RaceBoxBleClient(
+            context = this,
+            onFix = { fix ->
+                if (!running) return@RaceBoxBleClient
+                val now = System.currentTimeMillis()
+                val speedMps = raceBoxSpeedMps(fix, now)
+                val loc = Location("racebox").apply {
+                    latitude = fix.lat
+                    longitude = fix.lon
+                    time = now
+                    if (speedMps != null) speed = speedMps
+                    if (fix.headingDeg != null) bearing = fix.headingDeg
+                    if (fix.accuracyM != null) accuracy = fix.accuracyM
+                }
+                lastLocation = loc
+                lastRaceFixLat = fix.lat
+                lastRaceFixLon = fix.lon
+                lastRaceFixAt = now
+                val tripMeters = SessionStore.addTripFix(this, fix.lat, fix.lon)
+                broadcast(
+                    tracking = true,
+                    lat = fix.lat,
+                    lon = fix.lon,
+                    speed = speedMps,
+                    heading = fix.headingDeg,
+                    accuracy = fix.accuracyM,
+                    sent = false,
+                    tripMeters = tripMeters,
+                    raceBoxMode = true,
+                    raceBoxLinked = true
+                )
+                queueAndFlush(loc)
+            },
+            onStatus = { msg ->
+                if (!running) return@RaceBoxBleClient
+                val linked = msg.contains("live GPS", ignoreCase = true)
+                broadcast(
+                    tracking = true,
+                    error = if (linked) null else msg,
+                    raceBoxMode = true,
+                    raceBoxLinked = linked
+                )
+            }
+        )
+        raceBoxClient = client
+        broadcast(
+            tracking = true,
+            raceBoxMode = true,
+            raceBoxLinked = false,
+            error = "RaceBox: scanning…"
+        )
+        client.start()
+        handler.removeCallbacks(pollRunnable)
+        handler.postDelayed(pollRunnable, 2000L)
+        executor.execute { flushNewest() }
+        trailExecutor.execute { flushTrailCatchUp() }
+    }
+
     private fun stopTracking(code: String? = null) {
         running = false
         isActive = false
         SessionStore.setTrackingWanted(this, false)
         handler.removeCallbacks(pollRunnable)
         fused.removeLocationUpdates(locationCallback)
+        usingRaceBox = false
+        raceBoxClient?.stop()
+        raceBoxClient = null
         unregisterNetworkCallback()
         releaseWakeLock()
         FixQueue.flushToDisk(this)
@@ -218,7 +302,7 @@ class TrackingService : Service() {
                 runCatching { client.stop(current.id, current.token, code) }
             }
         }
-        broadcast(tracking = false)
+        broadcast(tracking = false, raceBoxMode = false, raceBoxLinked = false)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -228,6 +312,9 @@ class TrackingService : Service() {
         isActive = false
         handler.removeCallbacks(pollRunnable)
         fused.removeLocationUpdates(locationCallback)
+        usingRaceBox = false
+        raceBoxClient?.stop()
+        raceBoxClient = null
         unregisterNetworkCallback()
         releaseWakeLock()
         executor.shutdownNow()
@@ -261,27 +348,56 @@ class TrackingService : Service() {
                     )
                 }
             }
-            // Keep a live tip flowing even if FusedLocation callbacks pause briefly.
+            // Keep a live tip flowing even if GPS callbacks pause briefly.
             if (running) {
                 handler.post { sendFreshFix() }
             }
         }
     }
 
+    /**
+     * RaceBox sometimes reports 0 mm/s for a frame while the car is clearly moving.
+     * If we travelled, use displacement speed so the driver UI / HQ do not snap to 0 km/h.
+     */
+    private fun raceBoxSpeedMps(fix: RaceBoxBleClient.Fix, now: Long): Float? {
+        val reported = fix.speedMps
+        val prevLat = lastRaceFixLat
+        val prevLon = lastRaceFixLon
+        if (prevLat != null && prevLon != null && lastRaceFixAt > 0L) {
+            val dt = (now - lastRaceFixAt) / 1000.0
+            if (dt in 0.3..5.0) {
+                val dist = FloatArray(1)
+                Location.distanceBetween(prevLat, prevLon, fix.lat, fix.lon, dist)
+                val moved = dist[0]
+                if (moved >= 3f) {
+                    val inferred = (moved / dt).toFloat().coerceAtLeast(0f)
+                    if (reported == null || reported < 1.0f) return inferred
+                }
+            }
+        }
+        return reported
+    }
+
     private fun sendFreshFix() {
         if (!running) return
-        val current = session ?: return
+        // RaceBox already pushes ~1 Hz live tips. Never call phone FusedLocation —
+        // cached phone coords + fresh Date.now() showed HQ "just now" at the wrong place.
+        if (usingRaceBox || raceBoxClient != null || SessionStore.raceBoxGpsEnabled(this)) return
         try {
             fused.getCurrentLocation(
                 Priority.PRIORITY_HIGH_ACCURACY,
                 CancellationTokenSource().token
             ).addOnSuccessListener { location ->
-                if (!running) return@addOnSuccessListener
+                if (!running || usingRaceBox || raceBoxClient != null) return@addOnSuccessListener
                 val fix = location ?: lastLocation ?: return@addOnSuccessListener
+                if (fix.provider == "racebox") {
+                    queueAndFlush(fix)
+                    return@addOnSuccessListener
+                }
                 lastLocation = fix
                 queueAndFlush(fix)
             }.addOnFailureListener {
-                if (!running) return@addOnFailureListener
+                if (!running || usingRaceBox || raceBoxClient != null) return@addOnFailureListener
                 val fix = lastLocation ?: return@addOnFailureListener
                 queueAndFlush(fix)
             }
@@ -292,8 +408,12 @@ class TrackingService : Service() {
 
     private fun queueAndFlush(location: Location) {
         if (!running) return
+        // Hard gate: in RaceBox mode only RaceBox coordinates may become the live tip.
+        // Phone/fused fixes were arriving with a fresh timestamp and yanking HQ backwards.
+        if (usingRaceBox && location.provider != "racebox") return
         executor.execute {
             if (!running) return@execute
+            if (usingRaceBox && location.provider != "racebox") return@execute
             FixQueue.enqueue(this, FixQueue.Fix.from(location))
             flushNewest()
         }
@@ -477,7 +597,9 @@ class TrackingService : Service() {
         flagTs: Long? = null,
         flagAcked: Boolean? = null,
         stopLock: Boolean? = null,
-        tripMeters: Double? = null
+        tripMeters: Double? = null,
+        raceBoxMode: Boolean? = null,
+        raceBoxLinked: Boolean? = null
     ) {
         val intent = Intent(TrackingActions.STATUS).apply {
             setPackage(packageName)
@@ -501,6 +623,8 @@ class TrackingService : Service() {
             if (flagAcked != null) putExtra(TrackingActions.EXTRA_FLAG_ACKED, flagAcked)
             if (stopLock != null) putExtra(TrackingActions.EXTRA_STOP_LOCK, stopLock)
             if (tripMeters != null) putExtra(TrackingActions.EXTRA_TRIP_METERS, tripMeters)
+            if (raceBoxMode != null) putExtra(TrackingActions.EXTRA_RACEBOX_MODE, raceBoxMode)
+            if (raceBoxLinked != null) putExtra(TrackingActions.EXTRA_RACEBOX_LINKED, raceBoxLinked)
         }
         sendBroadcast(intent)
     }

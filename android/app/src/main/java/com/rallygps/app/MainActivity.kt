@@ -63,6 +63,7 @@ class MainActivity : AppCompatActivity() {
     private var stageFlagTs = 0L
     private var flagAcked = true
     private var redFlagBlink: ValueAnimator? = null
+    private var raceBoxLinkPulse: ValueAnimator? = null
     private var flagPlayer: MediaPlayer? = null
     private var crewStatusSent: String? = null
     private val holdHandler = Handler(Looper.getMainLooper())
@@ -124,15 +125,27 @@ class MainActivity : AppCompatActivity() {
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
-        val fine = result[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        val fine = result[Manifest.permission.ACCESS_FINE_LOCATION] == true || hasFineLocation()
         val notificationsOk = if (Build.VERSION.SDK_INT >= 33) {
-            result[Manifest.permission.POST_NOTIFICATIONS] != false
+            result[Manifest.permission.POST_NOTIFICATIONS] != false ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
         } else {
             true
         }
-        if (fine && notificationsOk) {
+        val bleOk = if (Build.VERSION.SDK_INT >= 31 && SessionStore.raceBoxGpsEnabled(this)) {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN) ==
+                PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        if (fine && notificationsOk && bleOk) {
             startTrackingService()
             maybeRequestBackgroundLocation()
+        } else if (!bleOk) {
+            showError("Bluetooth permission is required for RaceBox GPS.")
         } else {
             showError("Location permission is required to track the car.")
         }
@@ -158,13 +171,27 @@ class MainActivity : AppCompatActivity() {
             }
             tracking = reportedTracking
 
+            val raceBoxMode = intent.getBooleanExtra(TrackingActions.EXTRA_RACEBOX_MODE, false)
+            val raceBoxLinked = intent.getBooleanExtra(TrackingActions.EXTRA_RACEBOX_LINKED, false)
+            if (intent.hasExtra(TrackingActions.EXTRA_RACEBOX_MODE) ||
+                intent.hasExtra(TrackingActions.EXTRA_RACEBOX_LINKED) ||
+                !tracking
+            ) {
+                updateRaceBoxLink(active = tracking && raceBoxMode, linked = raceBoxLinked)
+            }
+
             val error = intent.getStringExtra(TrackingActions.EXTRA_ERROR)
             val queued = intent.getIntExtra(TrackingActions.EXTRA_QUEUED, 0)
             val sent = intent.getBooleanExtra(TrackingActions.EXTRA_SENT, false)
+            val raceBoxStatus = !error.isNullOrBlank() &&
+                error.contains("RaceBox", ignoreCase = true)
             if (!tracking) {
                 clearNetworkHint()
-            } else if (!error.isNullOrBlank() && error != "queued") {
+            } else if (!error.isNullOrBlank() && error != "queued" && !raceBoxStatus) {
                 showError(error)
+            } else if (raceBoxStatus) {
+                // Link row shows RaceBox state — don't paint it as a red error.
+                clearNetworkHint()
             } else if ((error == "queued" || queued > 0) && !hasValidatedInternet()) {
                 // Only show No GSM when the phone truly has no validated data path.
                 // A single failed ping with 5G up must not stick this message.
@@ -236,6 +263,14 @@ class MainActivity : AppCompatActivity() {
 
             renderMode()
 
+            if (!intent.hasExtra(TrackingActions.EXTRA_LAT) &&
+                !intent.hasExtra(TrackingActions.EXTRA_SPEED) &&
+                !intent.hasExtra(TrackingActions.EXTRA_ACCURACY) &&
+                !intent.hasExtra(TrackingActions.EXTRA_RACEBOX_MODE) &&
+                !intent.hasExtra(TrackingActions.EXTRA_RACEBOX_LINKED)
+            ) {
+                return
+            }
             if (!intent.hasExtra(TrackingActions.EXTRA_LAT) &&
                 !intent.hasExtra(TrackingActions.EXTRA_SPEED) &&
                 !intent.hasExtra(TrackingActions.EXTRA_ACCURACY)
@@ -351,6 +386,7 @@ class MainActivity : AppCompatActivity() {
         val tripSwitch = view.findViewById<androidx.appcompat.widget.SwitchCompat>(R.id.tripMeterSwitch)
         val tripValue = view.findViewById<TextView>(R.id.tripMeterSettingsValue)
         val tripReset = view.findViewById<MaterialButton>(R.id.tripMeterResetBtn)
+        val raceBoxSwitch = view.findViewById<androidx.appcompat.widget.SwitchCompat>(R.id.raceBoxSwitch)
 
         if (SessionStore.isDarkTheme(this)) themeDark.isChecked = true else themeLight.isChecked = true
 
@@ -372,6 +408,16 @@ class MainActivity : AppCompatActivity() {
             SessionStore.resetTripMeter(this)
             renderTripMeter(0.0)
             tripValue.text = SessionStore.formatTripKm(0.0)
+        }
+        raceBoxSwitch.isChecked = SessionStore.raceBoxGpsEnabled(this)
+        raceBoxSwitch.setOnCheckedChangeListener { _, checked ->
+            SessionStore.setRaceBoxGpsEnabled(this, checked)
+            Toast.makeText(
+                this,
+                if (checked) "RaceBox GPS on — stop/start tracking to apply"
+                else "Phone GPS on — stop/start tracking to apply",
+                Toast.LENGTH_SHORT
+            ).show()
         }
 
         val active = tracking || TrackingService.isActive
@@ -523,6 +569,7 @@ class MainActivity : AppCompatActivity() {
         stopStageTimePolling()
         stopRedFlagSound()
         stopRedFlagBlink()
+        stopRaceBoxLinkPulse()
         super.onDestroy()
     }
 
@@ -1116,6 +1163,10 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT >= 33) {
             needed += Manifest.permission.POST_NOTIFICATIONS
         }
+        if (Build.VERSION.SDK_INT >= 31 && SessionStore.raceBoxGpsEnabled(this)) {
+            needed += Manifest.permission.BLUETOOTH_SCAN
+            needed += Manifest.permission.BLUETOOTH_CONNECT
+        }
         val missing = needed.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
@@ -1355,6 +1406,47 @@ class MainActivity : AppCompatActivity() {
     private fun clearNetworkHint() {
         binding.errorRead.visibility = View.GONE
         binding.errorRead.text = ""
+    }
+
+    private fun updateRaceBoxLink(active: Boolean, linked: Boolean) {
+        if (!active) {
+            stopRaceBoxLinkPulse()
+            binding.raceBoxLinkRow.visibility = View.GONE
+            return
+        }
+        binding.raceBoxLinkRow.visibility = View.VISIBLE
+        if (linked) {
+            binding.raceBoxLinkDot.backgroundTintList =
+                ContextCompat.getColorStateList(this, R.color.go)
+            binding.raceBoxLinkText.setText(R.string.racebox_link_live)
+            binding.raceBoxLinkText.setTextColor(ContextCompat.getColor(this, R.color.go))
+            startRaceBoxLinkPulse()
+        } else {
+            stopRaceBoxLinkPulse()
+            binding.raceBoxLinkDot.alpha = 1f
+            binding.raceBoxLinkDot.backgroundTintList =
+                ContextCompat.getColorStateList(this, R.color.amber)
+            binding.raceBoxLinkText.setText(R.string.racebox_link_searching)
+            binding.raceBoxLinkText.setTextColor(ContextCompat.getColor(this, R.color.amber))
+        }
+    }
+
+    private fun startRaceBoxLinkPulse() {
+        if (raceBoxLinkPulse?.isRunning == true) return
+        raceBoxLinkPulse = ValueAnimator.ofFloat(1f, 0.35f, 1f).apply {
+            duration = 1100L
+            repeatCount = ValueAnimator.INFINITE
+            addUpdateListener { binding.raceBoxLinkDot.alpha = it.animatedValue as Float }
+            start()
+        }
+    }
+
+    private fun stopRaceBoxLinkPulse() {
+        raceBoxLinkPulse?.cancel()
+        raceBoxLinkPulse = null
+        if (::binding.isInitialized) {
+            binding.raceBoxLinkDot.alpha = 1f
+        }
     }
 
     private fun hasValidatedInternet(): Boolean {

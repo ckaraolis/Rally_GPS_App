@@ -39,5 +39,11 @@
     <string name="trip_meter_toggle">Measure roadbook distance</string>
     <string name="trip_meter_reset">Reset trip to 0.00 km</string>
     <string name="trip_meter_reset_short">Reset trip</string>
+    <string name="racebox_label">RaceBox GPS (test)</string>
+    <string name="racebox_toggle">Use RaceBox Mini/Micro over Bluetooth</string>
+    <string name="racebox_hint">When on, tracking reads GNSS from a nearby RaceBox instead of the phone GPS. Turn the box on before Start.</string>
+    <string name="racebox_link_searching">RaceBox · searching</string>
+    <string name="racebox_link_live">RaceBox · live</string>
+    <string name="racebox_link_lost">RaceBox · reconnecting</string>
     <string name="change_car_server">Change car / server</string>
 </resources>

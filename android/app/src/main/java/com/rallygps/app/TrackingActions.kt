@@ -20,4 +20,8 @@ object TrackingActions {
     const val EXTRA_FLAG_ACKED = "flagAcked"
     const val EXTRA_STOP_LOCK = "stopLock"
     const val EXTRA_TRIP_METERS = "tripMeters"
+    /** True when RaceBox mode is active (scanning or linked). */
+    const val EXTRA_RACEBOX_MODE = "raceBoxMode"
+    /** True when RaceBox BLE is connected and delivering GPS fixes. */
+    const val EXTRA_RACEBOX_LINKED = "raceBoxLinked"
 }

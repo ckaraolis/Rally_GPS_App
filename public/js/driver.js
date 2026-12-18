@@ -271,7 +271,9 @@ function addTripFixFromCoords(lat, lon) {
   const next = { lat, lon };
   if (tripLast) {
     const step = haversineTripMeters(tripLast, next);
-    if (step >= TRIP_MIN_STEP_M && step <= TRIP_MAX_STEP_M) {
+    // Keep the previous anchor until we move MIN metres so slow 1 Hz steps still add up.
+    if (step < TRIP_MIN_STEP_M) return;
+    if (step <= TRIP_MAX_STEP_M) {
       tripMeters += step;
       saveTripState();
     }

@@ -117,6 +117,31 @@
         app:cornerRadius="0dp"
         app:strokeColor="@color/line" />
 
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:text="@string/racebox_label"
+        android:textAllCaps="true"
+        android:textColor="@color/muted"
+        android:textSize="12sp" />
+
+    <androidx.appcompat.widget.SwitchCompat
+        android:id="@+id/raceBoxSwitch"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="@string/racebox_toggle"
+        android:textColor="@color/ink" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:text="@string/racebox_hint"
+        android:textColor="@color/muted"
+        android:textSize="12sp" />
+
     <com.google.android.material.button.MaterialButton
         android:id="@+id/settingsChangeCarBtn"
         style="@style/Widget.MaterialComponents.Button.OutlinedButton"

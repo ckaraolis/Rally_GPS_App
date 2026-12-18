@@ -924,7 +924,9 @@ app.post(
     }
     car.reconnectRequested = null;
     const [, stopLock] = await Promise.all([
-      store.saveCar(car, { light: true }),
+      // trailOnly must not persist last — multi-instance catch-up was overwriting
+      // a fresher /api/ping tip and leaving the HQ pin minutes behind the trail.
+      store.saveCar(car, { light: true, skipLast: trailOnly }),
       readLiveStopLock().then((lock) => lock.required),
     ]);
     res.json({ ...pingPayload(car, sections, stopLock), accepted: points.length });

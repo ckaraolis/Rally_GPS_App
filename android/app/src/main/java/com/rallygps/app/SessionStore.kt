@@ -17,6 +17,7 @@ object SessionStore {
     private const val KEY_TRIP_LAST_LAT = "tripMeterLastLat"
     private const val KEY_TRIP_LAST_LON = "tripMeterLastLon"
     private const val KEY_TRIP_HAS_LAST = "tripMeterHasLast"
+    private const val KEY_RACEBOX = "raceBoxGpsEnabled"
 
     const val THEME_DARK = "dark"
     const val THEME_LIGHT = "light"
@@ -150,6 +151,18 @@ object SessionStore {
 
     fun isDarkTheme(context: Context): Boolean = loadTheme(context) != THEME_LIGHT
 
+    /** Test: use RaceBox Mini/Micro BLE GPS instead of the phone GNSS. */
+    fun raceBoxGpsEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(KEY_RACEBOX, false)
+
+    fun setRaceBoxGpsEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_RACEBOX, enabled)
+            .apply()
+    }
+
     fun tripMeterEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getBoolean(KEY_TRIP_ENABLED, false)
@@ -165,15 +178,12 @@ object SessionStore {
     }
 
     fun tripMeterMeters(context: Context): Double =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getFloat(KEY_TRIP_METERS, 0f)
-            .toDouble()
-            .coerceAtLeast(0.0)
+        readTripMeters(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE))
 
     fun resetTripMeter(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
-            .putFloat(KEY_TRIP_METERS, 0f)
+            .putString(KEY_TRIP_METERS, "0")
             .putBoolean(KEY_TRIP_HAS_LAST, false)
             .remove(KEY_TRIP_LAST_LAT)
             .remove(KEY_TRIP_LAST_LON)
@@ -187,28 +197,54 @@ object SessionStore {
     fun addTripFix(context: Context, lat: Double, lon: Double): Double {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (!prefs.getBoolean(KEY_TRIP_ENABLED, false)) {
-            return prefs.getFloat(KEY_TRIP_METERS, 0f).toDouble().coerceAtLeast(0.0)
+            return readTripMeters(prefs)
         }
         if (!lat.isFinite() || !lon.isFinite()) {
-            return prefs.getFloat(KEY_TRIP_METERS, 0f).toDouble().coerceAtLeast(0.0)
+            return readTripMeters(prefs)
         }
-        var meters = prefs.getFloat(KEY_TRIP_METERS, 0f).toDouble().coerceAtLeast(0.0)
+        var meters = readTripMeters(prefs)
         val hasLast = prefs.getBoolean(KEY_TRIP_HAS_LAST, false)
         if (hasLast) {
-            val prevLat = prefs.getFloat(KEY_TRIP_LAST_LAT, 0f).toDouble()
-            val prevLon = prefs.getFloat(KEY_TRIP_LAST_LON, 0f).toDouble()
+            val prevLat = readTripCoord(prefs, KEY_TRIP_LAST_LAT)
+            val prevLon = readTripCoord(prefs, KEY_TRIP_LAST_LON)
             val step = haversineMeters(prevLat, prevLon, lat, lon)
-            if (step >= TRIP_MIN_STEP_M && step <= TRIP_MAX_STEP_M) {
+            // Keep the old anchor until we actually move MIN metres. Updating last
+            // on every 1 Hz sample discarded every slow step under 2 m, so TERATRIP
+            // stalled in town (7 km/h ≈ 1.9 m/s).
+            if (step < TRIP_MIN_STEP_M) return meters
+            if (step <= TRIP_MAX_STEP_M) {
                 meters += step
             }
         }
         prefs.edit()
-            .putFloat(KEY_TRIP_METERS, meters.toFloat())
+            .putString(KEY_TRIP_METERS, meters.toString())
             .putBoolean(KEY_TRIP_HAS_LAST, true)
-            .putFloat(KEY_TRIP_LAST_LAT, lat.toFloat())
-            .putFloat(KEY_TRIP_LAST_LON, lon.toFloat())
+            .putString(KEY_TRIP_LAST_LAT, lat.toString())
+            .putString(KEY_TRIP_LAST_LON, lon.toString())
             .apply()
         return meters
+    }
+
+    private fun readTripMeters(prefs: android.content.SharedPreferences): Double {
+        val raw = prefs.all[KEY_TRIP_METERS]
+        val value = when (raw) {
+            is String -> raw.toDoubleOrNull()
+            is Float -> raw.toDouble()
+            is Double -> raw
+            is Int -> raw.toDouble()
+            else -> 0.0
+        } ?: 0.0
+        return value.coerceAtLeast(0.0)
+    }
+
+    private fun readTripCoord(prefs: android.content.SharedPreferences, key: String): Double {
+        val raw = prefs.all[key]
+        return when (raw) {
+            is String -> raw.toDoubleOrNull() ?: 0.0
+            is Float -> raw.toDouble()
+            is Double -> raw
+            else -> 0.0
+        }
     }
 
     fun formatTripKm(meters: Double): String {

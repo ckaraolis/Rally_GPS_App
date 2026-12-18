@@ -13,9 +13,9 @@ class RallyApi(baseUrl: String) {
     // Live HQ pings must fail fast — a 25s stall left the phone ~30s behind the web driver.
     private val liveClient = OkHttpClient.Builder()
         .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .writeTimeout(8, TimeUnit.SECONDS)
-        .callTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .writeTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(15, TimeUnit.SECONDS)
         .build()
     // Trail catch-up can be larger/slower; never share this path with live pings.
     private val trailClient = OkHttpClient.Builder()
