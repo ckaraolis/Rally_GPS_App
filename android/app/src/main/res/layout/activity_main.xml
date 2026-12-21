@@ -99,32 +99,29 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="12dp"
-                        android:hint="@string/car_number">
+                        android:hint="@string/join_code">
 
                         <com.google.android.material.textfield.TextInputEditText
-                            android:id="@+id/carNumber"
+                            android:id="@+id/joinCode"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:inputType="number"
+                            android:digits="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+                            android:imeOptions="actionDone"
+                            android:inputType="textCapCharacters|textNoSuggestions"
                             android:maxLength="8"
+                            android:textAllCaps="true"
                             android:textColor="@color/ink" />
                     </com.google.android.material.textfield.TextInputLayout>
 
-                    <com.google.android.material.textfield.TextInputLayout
-                        style="@style/RallyInput"
+                    <TextView
+                        android:id="@+id/joinPreview"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="12dp"
-                        android:hint="@string/driver_name">
-
-                        <com.google.android.material.textfield.TextInputEditText
-                            android:id="@+id/driverName"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:inputType="textPersonName"
-                            android:maxLength="40"
-                            android:textColor="@color/ink" />
-                    </com.google.android.material.textfield.TextInputLayout>
+                        android:textColor="@color/ink"
+                        android:textSize="20sp"
+                        android:textStyle="bold"
+                        android:visibility="gone" />
 
                     <TextView
                         android:id="@+id/setupError"
@@ -374,6 +371,21 @@
                             android:textColor="@color/go"
                             android:textSize="48sp"
                             android:textStyle="bold" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/tripMeterRoadReset"
+                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="44dp"
+                            android:layout_marginTop="10dp"
+                            android:minWidth="140dp"
+                            android:text="@string/trip_meter_reset_short"
+                            android:textAllCaps="true"
+                            android:textColor="@color/ink"
+                            android:textSize="14sp"
+                            android:textStyle="bold"
+                            app:cornerRadius="0dp"
+                            app:strokeColor="@color/line" />
                     </LinearLayout>
                 </LinearLayout>
 
@@ -608,6 +620,23 @@
                                     android:textColor="@color/go"
                                     android:textSize="36sp"
                                     android:textStyle="bold" />
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/tripMeterStageReset"
+                                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="36dp"
+                                    android:layout_marginTop="6dp"
+                                    android:insetTop="0dp"
+                                    android:insetBottom="0dp"
+                                    android:minWidth="120dp"
+                                    android:text="@string/trip_meter_reset_short"
+                                    android:textAllCaps="true"
+                                    android:textColor="@color/ink"
+                                    android:textSize="12sp"
+                                    android:textStyle="bold"
+                                    app:cornerRadius="0dp"
+                                    app:strokeColor="@color/line" />
                             </LinearLayout>
                         </LinearLayout>
                     </LinearLayout>
@@ -844,29 +873,6 @@
             app:cornerRadius="0dp" />
     </LinearLayout>
 
-    <!-- Quick reset for teratrip (road + stage). -->
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/tripMeterResetFab"
-        style="@style/Widget.MaterialComponents.Button"
-        android:layout_width="wrap_content"
-        android:layout_height="40dp"
-        android:layout_gravity="bottom|end"
-        android:layout_margin="12dp"
-        android:backgroundTint="@color/panel"
-        android:elevation="16dp"
-        android:insetTop="0dp"
-        android:insetBottom="0dp"
-        android:minWidth="0dp"
-        android:paddingHorizontal="14dp"
-        android:text="@string/trip_meter_reset_short"
-        android:textAllCaps="true"
-        android:textColor="@color/ink"
-        android:textSize="13sp"
-        android:textStyle="bold"
-        android:visibility="gone"
-        app:cornerRadius="0dp"
-        app:strokeColor="@color/line"
-        app:strokeWidth="1dp" />
 
     <!-- Official Results stage time (road: bottom-left; reset trip stays bottom-right). -->
     <LinearLayout

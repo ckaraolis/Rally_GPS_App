@@ -118,18 +118,94 @@ if (!TEST_MODE) {
   }
 }
 
+function normalizeJoinCodeInput(value) {
+  return String(value || "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "")
+    .slice(0, 8);
+}
+
+function hideJoinPreview() {
+  const preview = document.getElementById("joinPreview");
+  if (!preview) return;
+  preview.classList.add("hidden");
+  preview.hidden = true;
+}
+
+function showJoinPreview(data) {
+  const preview = document.getElementById("joinPreview");
+  const car = document.getElementById("joinPreviewCar");
+  const name = document.getElementById("joinPreviewName");
+  if (!preview || !car || !name) return;
+  car.textContent = `#${data.carNumber || "—"}`;
+  name.textContent = data.driverName || "";
+  preview.classList.remove("hidden");
+  preview.hidden = false;
+}
+
+let joinPreviewTimer = 0;
+let joinPreviewSeq = 0;
+
+async function previewJoinCode() {
+  const input = document.getElementById("joinCode");
+  const code = normalizeJoinCodeInput(input?.value);
+  if (code.length !== 8) {
+    hideJoinPreview();
+    return;
+  }
+  const seq = ++joinPreviewSeq;
+  try {
+    const res = await fetch("/api/join-preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (seq !== joinPreviewSeq) return;
+    if (!res.ok) throw new Error(data.error || "Unknown join code");
+    showJoinPreview(data);
+    document.getElementById("setupError")?.classList.add("hidden");
+  } catch (err) {
+    if (seq !== joinPreviewSeq) return;
+    hideJoinPreview();
+    showError(err.message);
+  }
+}
+
+function scheduleJoinPreview() {
+  clearTimeout(joinPreviewTimer);
+  const code = normalizeJoinCodeInput(document.getElementById("joinCode")?.value);
+  if (code.length !== 8) {
+    joinPreviewSeq += 1;
+    hideJoinPreview();
+    document.getElementById("setupError")?.classList.add("hidden");
+    return;
+  }
+  joinPreviewTimer = setTimeout(previewJoinCode, 120);
+}
+
+document.getElementById("joinCode")?.addEventListener("input", (event) => {
+  const input = event.target;
+  const next = normalizeJoinCodeInput(input.value);
+  if (input.value !== next) input.value = next;
+  scheduleJoinPreview();
+});
+
 joinForm?.addEventListener("submit", async (event) => {
   if (TEST_MODE) return;
   event.preventDefault();
   errorRead.classList.add("hidden");
   document.getElementById("setupError")?.classList.add("hidden");
-  const carNumber = document.getElementById("carNumber").value.trim();
-  const driverName = document.getElementById("driverName").value.trim();
+  const code = normalizeJoinCodeInput(document.getElementById("joinCode")?.value);
+  if (code.length !== 8) {
+    showError("Enter the 8-character code from race control.");
+    return;
+  }
   try {
     const res = await fetch("/api/register", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ carNumber, driverName }),
+      body: JSON.stringify({ code }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Could not join");
@@ -199,7 +275,6 @@ function saveTripState() {
 function renderTripMeter() {
   const roadBox = document.getElementById("tripMeterRoadBox");
   const stageBox = document.getElementById("tripMeterStageBox");
-  const resetFab = document.getElementById("tripMeterResetFab");
   const roadValue = document.getElementById("tripMeterRoadValue");
   const stageValue = document.getElementById("tripMeterStageValue");
   const settingsValue = document.getElementById("tripMeterSettingsValue");
@@ -210,10 +285,8 @@ function renderTripMeter() {
   if (!tripEnabled) {
     roadBox?.classList.add("hidden");
     stageBox?.classList.add("hidden");
-    resetFab?.classList.add("hidden");
     return;
   }
-  resetFab?.classList.remove("hidden");
   if (inStage) {
     stageBox?.classList.remove("hidden");
     roadBox?.classList.add("hidden");
@@ -311,8 +384,9 @@ function showSetupPanel() {
   hideCrewAlert();
   hideRedFlagAlert();
   setupPanel?.classList.remove("hidden");
-  document.getElementById("carNumber") && (document.getElementById("carNumber").value = "");
-  document.getElementById("driverName") && (document.getElementById("driverName").value = "");
+  const joinCode = document.getElementById("joinCode");
+  if (joinCode) joinCode.value = "";
+  hideJoinPreview();
   syncLockChrome();
 }
 
@@ -332,7 +406,10 @@ document.getElementById("tripMeterSwitch")?.addEventListener("change", (event) =
 document.getElementById("tripMeterResetBtn")?.addEventListener("click", () => {
   resetTripMeter();
 });
-document.getElementById("tripMeterResetFab")?.addEventListener("click", () => {
+document.getElementById("tripMeterRoadReset")?.addEventListener("click", () => {
+  resetTripMeter();
+});
+document.getElementById("tripMeterStageReset")?.addEventListener("click", () => {
   resetTripMeter();
 });
 {

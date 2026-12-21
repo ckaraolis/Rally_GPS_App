@@ -21,8 +21,10 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
+import android.text.TextWatcher
 import android.text.method.PasswordTransformationMethod
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -67,6 +69,8 @@ class MainActivity : AppCompatActivity() {
     private var flagPlayer: MediaPlayer? = null
     private var crewStatusSent: String? = null
     private val holdHandler = Handler(Looper.getMainLooper())
+    private val joinPreviewHandler = Handler(Looper.getMainLooper())
+    private var joinPreviewSeq = 0
     private var holdRunnable: Runnable? = null
     private var holdAnimator: ValueAnimator? = null
     private var holdFill: View? = null
@@ -317,6 +321,13 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, backCallback)
         binding.continueBtn.setOnClickListener { joinRally() }
+        binding.joinCode.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                scheduleJoinPreview()
+            }
+        })
         binding.toggleBtn.setOnClickListener { ensurePermissionsAndStart() }
         binding.settingsBtn.setOnClickListener { showSettingsSheet() }
         binding.settingsBtnStage.setOnClickListener { showSettingsSheet() }
@@ -331,10 +342,12 @@ class MainActivity : AppCompatActivity() {
         applyCrewStatusUi()
         maybeHandleStopRequest(intent)
         renderTripMeter()
-        binding.tripMeterResetFab.setOnClickListener {
+        val resetTrip = View.OnClickListener {
             SessionStore.resetTripMeter(this)
             renderTripMeter(0.0)
         }
+        binding.tripMeterRoadReset.setOnClickListener(resetTrip)
+        binding.tripMeterStageReset.setOnClickListener(resetTrip)
         binding.redFlagOkBtn.setOnClickListener {
             flagAcked = true
             hideRedFlagAlert()
@@ -581,10 +594,8 @@ class MainActivity : AppCompatActivity() {
         if (!enabled) {
             binding.tripMeterRoadBox.visibility = View.GONE
             binding.tripMeterStageBox.visibility = View.GONE
-            binding.tripMeterResetFab.visibility = View.GONE
             return
         }
-        binding.tripMeterResetFab.visibility = View.VISIBLE
         // Stage: under SOS. Road: centered below telemetry / start button.
         if (inStage) {
             binding.tripMeterStageBox.visibility = View.VISIBLE
@@ -1080,13 +1091,55 @@ class MainActivity : AppCompatActivity() {
         startService(intent)
     }
 
+    private fun normalizedJoinCode(): String {
+        return binding.joinCode.text?.toString().orEmpty()
+            .uppercase()
+            .filter { it.isLetterOrDigit() }
+            .take(8)
+    }
+
+    private fun scheduleJoinPreview() {
+        joinPreviewSeq += 1
+        val seq = joinPreviewSeq
+        joinPreviewHandler.removeCallbacksAndMessages(null)
+        val code = normalizedJoinCode()
+        if (code.length != 8) {
+            binding.joinPreview.visibility = View.GONE
+            binding.joinPreview.text = ""
+            return
+        }
+        val server = binding.serverUrl.text?.toString()?.trim()?.trimEnd('/').orEmpty()
+        if (server.isEmpty() || (!server.startsWith("http://") && !server.startsWith("https://"))) {
+            return
+        }
+        joinPreviewHandler.postDelayed({
+            io.execute {
+                try {
+                    val preview = RallyApi(server).previewJoin(code)
+                    runOnUiThread {
+                        if (seq != joinPreviewSeq) return@runOnUiThread
+                        binding.joinPreview.text = "#${preview.carNumber}  ${preview.driverName}"
+                        binding.joinPreview.visibility = View.VISIBLE
+                        binding.setupError.visibility = View.GONE
+                    }
+                } catch (error: Exception) {
+                    runOnUiThread {
+                        if (seq != joinPreviewSeq) return@runOnUiThread
+                        binding.joinPreview.visibility = View.GONE
+                        binding.joinPreview.text = ""
+                        showError(friendlyNetworkError(error, server))
+                    }
+                }
+            }
+        }, 160)
+    }
+
     private fun joinRally() {
         val server = binding.serverUrl.text?.toString()?.trim()?.trimEnd('/').orEmpty()
-        val car = binding.carNumber.text?.toString()?.trim().orEmpty()
-        val driver = binding.driverName.text?.toString()?.trim().orEmpty()
+        val code = normalizedJoinCode()
 
-        if (server.isEmpty() || car.isEmpty() || driver.isEmpty()) {
-            showError("Server URL, car number, and driver name are required.")
+        if (server.isEmpty() || code.length != 8) {
+            showError("Server URL and the 8-character join code are required.")
             return
         }
         if (!server.startsWith("http://") && !server.startsWith("https://")) {
@@ -1102,14 +1155,14 @@ class MainActivity : AppCompatActivity() {
 
         io.execute {
             try {
-                val joined = RallyApi(server).register(car, driver)
+                val joined = RallyApi(server).register(code)
                 SessionStore.save(this, joined)
                 runOnUiThread {
                     session = joined
                     binding.continueBtn.isEnabled = true
                     binding.continueBtn.setText(R.string.continue_btn)
                     showTrackPanel()
-                    Toast.makeText(this, "Joined as #$car", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Joined as #${joined.carNumber} ${joined.driverName}", Toast.LENGTH_SHORT).show()
                 }
             } catch (error: Exception) {
                 val message = friendlyNetworkError(error, server)
@@ -1465,6 +1518,9 @@ class MainActivity : AppCompatActivity() {
         hideCrewAlert()
         hideRedFlagAlert()
         binding.serverUrl.setText(SessionStore.loadServerUrl(this))
+        binding.joinCode.setText("")
+        binding.joinPreview.visibility = View.GONE
+        binding.joinPreview.text = ""
     }
 
     private fun showTrackPanel() {

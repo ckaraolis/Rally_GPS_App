@@ -3,6 +3,7 @@ const os = require("os");
 const path = require("path");
 const express = require("express");
 const { getStore, hasSupabase, pickColor, newToken, PALETTE, rallySummary, normalizeFlagTargets } = require("./lib/store");
+const { normalizeJoinCode, isJoinCode, generateJoinCode } = require("./lib/joinCodes");
 const auth = require("./lib/auth");
 const testSession = require("./lib/testSession");
 const { parseKmzOrKml, buildLabel, classifyPinKind } = require("./lib/kml");
@@ -807,16 +808,108 @@ app.post("/api/test/flag-ack", (_req, res) => {
   }
 });
 
+async function issuedJoinFromRequest(rawCode) {
+  const code = normalizeJoinCode(rawCode);
+  if (!isJoinCode(code)) {
+    const err = new Error("Enter the 8-character code from race control.");
+    err.statusCode = 400;
+    throw err;
+  }
+  const issued = await store.findJoinCode(code);
+  if (!issued) {
+    const err = new Error("Unknown join code. Ask race control for the code issued to your car.");
+    err.statusCode = 404;
+    throw err;
+  }
+  return issued;
+}
+
+async function issueJoinCode(carNumber, driverName) {
+  await store.deleteJoinCodesForCar(carNumber);
+  for (let attempt = 0; attempt < 16; attempt += 1) {
+    const code = generateJoinCode();
+    const clash = await store.findJoinCode(code);
+    if (clash) continue;
+    try {
+      return await store.saveJoinCode({
+        code,
+        carNumber,
+        driverName,
+        createdAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      const msg = String(err?.message || err || "");
+      if (/duplicate|unique|already exists/i.test(msg)) continue;
+      throw err;
+    }
+  }
+  const err = new Error("Could not issue a join code. Try again.");
+  err.statusCode = 500;
+  throw err;
+}
+
+app.get(
+  "/api/join-codes",
+  asyncHandler(async (_req, res) => {
+    res.json({ codes: await store.listJoinCodes() });
+  })
+);
+
 app.post(
-  "/api/register",
+  "/api/join-codes",
   asyncHandler(async (req, res) => {
     const carNumber = String(req.body.carNumber || "").trim().slice(0, 8);
     const driverName = String(req.body.driverName || "").trim().slice(0, 40);
-
     if (!carNumber || !driverName) {
       return res.status(400).json({ error: "Car number and driver name are required." });
     }
+    const issued = await issueJoinCode(carNumber, driverName);
+    res.json(issued);
+  })
+);
 
+app.delete(
+  "/api/join-codes/:code",
+  asyncHandler(async (req, res) => {
+    const code = normalizeJoinCode(req.params.code);
+    if (!isJoinCode(code)) {
+      return res.status(400).json({ error: "Join code must be 8 letters or numbers." });
+    }
+    await store.deleteJoinCode(code);
+    res.json({ ok: true });
+  })
+);
+
+app.post(
+  "/api/join-preview",
+  asyncHandler(async (req, res) => {
+    try {
+      const issued = await issuedJoinFromRequest(req.body?.code);
+      res.json({
+        code: issued.code,
+        carNumber: issued.carNumber,
+        driverName: issued.driverName,
+      });
+    } catch (err) {
+      const code = Number(err.statusCode) || 400;
+      res.status(code).json({ error: err.message || "Could not read that join code." });
+    }
+  })
+);
+
+app.post(
+  "/api/register",
+  asyncHandler(async (req, res) => {
+    let issued;
+    try {
+      issued = await issuedJoinFromRequest(req.body?.code);
+    } catch (err) {
+      const code = Number(err.statusCode) || 400;
+      return res.status(code).json({ error: err.message || "Could not join with that code." });
+    }
+
+    const carNumber = issued.carNumber;
+    const driverName = issued.driverName;
     const stopLock = (await readLiveStopLock()).required;
     const existing = await store.findByCarNumber(carNumber);
     if (existing) {

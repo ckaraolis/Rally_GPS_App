@@ -8,7 +8,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <link rel="stylesheet" href="/css/app.css?v=stopfix3" />
+  <link rel="stylesheet" href="/css/app.css?v=joincode1" />
 </head>
 <body class="control-body">
   <div class="tape" aria-hidden="true"></div>
@@ -47,6 +47,27 @@
       <p id="rallyStatus" class="hint"></p>
       <ul id="rallyList" class="car-list">
         <li class="empty">No rallies yet</li>
+      </ul>
+    </div>
+
+    <div class="earth-box">
+      <p class="eyebrow">Driver join codes</p>
+      <p class="hint">Issue an 8-character code for each car. The driver types that code in the app and sees this car number and name.</p>
+      <form id="joinCodeForm" class="rally-form">
+        <label>
+          Car number
+          <input id="joinCarNumber" name="carNumber" maxlength="8" placeholder="42" required autocomplete="off" />
+        </label>
+        <label>
+          Driver name
+          <input id="joinDriverName" name="driverName" maxlength="40" placeholder="Driver name" required autocomplete="off" />
+        </label>
+        <button type="submit" class="btn btn-amber">Generate code</button>
+      </form>
+      <p id="joinCodeIssued" class="join-code-issued hidden" hidden></p>
+      <p id="joinCodeStatus" class="hint"></p>
+      <ul id="joinCodeList" class="join-code-list">
+        <li class="empty">No join codes yet</li>
       </ul>
     </div>
 
@@ -138,6 +159,6 @@
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="/js/control.js?v=stopfix3"></script>
+  <script src="/js/control.js?v=joincode1"></script>
 </body>
 </html>

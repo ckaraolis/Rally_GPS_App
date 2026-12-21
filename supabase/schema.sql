@@ -26,6 +26,7 @@ alter table rally_cars
 
 -- Also run supabase/schema_routes.sql for KMZ route sections.
 -- Also run supabase/schema_rallies.sql for rallies, race-control login, and per-event KMZ (rally_id).
+-- Also run supabase/schema_join_codes.sql so HQ can issue driver join codes.
 
 alter table rally_cars
   add column if not exists flag_ack jsonb;

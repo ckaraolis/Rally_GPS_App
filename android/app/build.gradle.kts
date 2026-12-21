@@ -11,8 +11,8 @@ android {
         applicationId = "com.rallygps.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 28
-        versionName = "1.3.24-racebox"
+        versionCode = 29
+        versionName = "1.3.25-joincode"
     }
 
     buildTypes {

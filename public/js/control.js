@@ -1723,11 +1723,148 @@ function scheduleMapResize() {
   setTimeout(resizeMap, 200);
 }
 
+function showJoinCodeIssued(row) {
+  const box = document.getElementById("joinCodeIssued");
+  if (!box) return;
+  if (!row?.code) {
+    box.hidden = true;
+    box.classList.add("hidden");
+    box.textContent = "";
+    return;
+  }
+  box.hidden = false;
+  box.classList.remove("hidden");
+  box.innerHTML = "";
+  const car = document.createElement("small");
+  car.textContent = `#${row.carNumber} ${row.driverName}`;
+  const code = document.createElement("strong");
+  code.textContent = row.code;
+  const hint = document.createElement("span");
+  hint.textContent = "Give this code to the driver.";
+  box.append(car, code, hint);
+}
+
+async function refreshJoinCodes() {
+  const list = document.getElementById("joinCodeList");
+  const status = document.getElementById("joinCodeStatus");
+  if (!list) return;
+  try {
+    const res = await fetch("/api/join-codes");
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Could not load join codes");
+    const codes = Array.isArray(data.codes) ? data.codes : [];
+    list.innerHTML = "";
+    if (!codes.length) {
+      const empty = document.createElement("li");
+      empty.className = "empty";
+      empty.textContent = "No join codes yet";
+      list.appendChild(empty);
+      return;
+    }
+    for (const row of codes) {
+      const item = document.createElement("li");
+      const info = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = `#${row.carNumber} ${row.driverName}`;
+      const code = document.createElement("span");
+      code.className = "join-code-value";
+      code.textContent = row.code;
+      info.append(title, code);
+      const actions = document.createElement("div");
+      actions.className = "join-code-actions";
+      const copyBtnRow = document.createElement("button");
+      copyBtnRow.type = "button";
+      copyBtnRow.className = "mini-toggle";
+      copyBtnRow.textContent = "Copy";
+      copyBtnRow.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(row.code);
+          copyBtnRow.textContent = "Copied";
+          setTimeout(() => {
+            copyBtnRow.textContent = "Copy";
+          }, 1400);
+        } catch {
+          prompt("Copy this join code:", row.code);
+        }
+      });
+      const againBtn = document.createElement("button");
+      againBtn.type = "button";
+      againBtn.className = "mini-toggle";
+      againBtn.textContent = "New code";
+      againBtn.addEventListener("click", async () => {
+        await generateJoinCodeFor(row.carNumber, row.driverName);
+      });
+      const deleteBtn = document.createElement("button");
+      deleteBtn.type = "button";
+      deleteBtn.className = "mini-toggle";
+      deleteBtn.textContent = "Delete";
+      deleteBtn.addEventListener("click", async () => {
+        if (!confirm(`Delete the join code for #${row.carNumber}?`)) return;
+        try {
+          const del = await fetch(`/api/join-codes/${encodeURIComponent(row.code)}`, { method: "DELETE" });
+          const delData = await del.json().catch(() => ({}));
+          if (!del.ok) throw new Error(delData.error || "Could not delete join code");
+          if (status) status.textContent = `Deleted code for #${row.carNumber}.`;
+          await refreshJoinCodes();
+        } catch (err) {
+          if (status) status.textContent = err.message;
+        }
+      });
+      actions.append(copyBtnRow, againBtn, deleteBtn);
+      item.append(info, actions);
+      list.appendChild(item);
+    }
+    if (status && !status.textContent) status.textContent = `${codes.length} join code${codes.length === 1 ? "" : "s"} issued.`;
+  } catch (err) {
+    list.innerHTML = '<li class="empty">Join codes unavailable</li>';
+    if (status) status.textContent = err.message;
+  }
+}
+
+async function generateJoinCodeFor(carNumber, driverName) {
+  const status = document.getElementById("joinCodeStatus");
+  if (status) status.textContent = "Generating code…";
+  try {
+    const res = await fetch("/api/join-codes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ carNumber, driverName }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Could not generate join code");
+    showJoinCodeIssued(data);
+    if (status) status.textContent = `Code ${data.code} issued for #${data.carNumber} ${data.driverName}.`;
+    await refreshJoinCodes();
+    return data;
+  } catch (err) {
+    if (status) status.textContent = err.message;
+    throw err;
+  }
+}
+
+document.getElementById("joinCodeForm")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const carNumber = document.getElementById("joinCarNumber")?.value.trim() || "";
+  const driverName = document.getElementById("joinDriverName")?.value.trim() || "";
+  const status = document.getElementById("joinCodeStatus");
+  if (!carNumber || !driverName) {
+    if (status) status.textContent = "Car number and driver name are required.";
+    return;
+  }
+  try {
+    await generateJoinCodeFor(carNumber, driverName);
+    document.getElementById("joinCodeForm")?.reset();
+  } catch {
+    /* status already set */
+  }
+});
+
 ensureControlAuth().then(async (ok) => {
   if (!ok) return;
   await refreshRallies();
   refresh();
   refreshSections();
+  refreshJoinCodes();
   scheduleMapResize();
   setInterval(refresh, 500);
   setInterval(refreshSections, 4000);

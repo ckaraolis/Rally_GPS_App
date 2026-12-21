@@ -26,10 +26,40 @@ class RallyApi(baseUrl: String) {
     private val client get() = trailClient
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
-    fun register(carNumber: String, driverName: String): Session {
+    fun previewJoin(code: String): JoinPreview {
         val body = JSONObject()
-            .put("carNumber", carNumber)
-            .put("driverName", driverName)
+            .put("code", code)
+            .toString()
+            .toRequestBody(jsonType)
+
+        val request = Request.Builder()
+            .url("$root/api/join-preview")
+            .post(body)
+            .build()
+
+        try {
+            client.newCall(request).execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                val json = runCatching { JSONObject(text) }.getOrElse { JSONObject() }
+                if (!response.isSuccessful) {
+                    throw IllegalStateException(json.optString("error", "Unknown join code (${response.code})"))
+                }
+                return JoinPreview(
+                    code = json.optString("code", code),
+                    carNumber = json.getString("carNumber"),
+                    driverName = json.getString("driverName")
+                )
+            }
+        } catch (error: IllegalStateException) {
+            throw error
+        } catch (error: Exception) {
+            throw IllegalStateException(error.message ?: "Network error", error)
+        }
+    }
+
+    fun register(code: String): Session {
+        val body = JSONObject()
+            .put("code", code)
             .toString()
             .toRequestBody(jsonType)
 
@@ -273,6 +303,12 @@ data class StopLockInfo(
     val stopLock: Boolean,
     val salt: String? = null,
     val offline: String? = null
+)
+
+data class JoinPreview(
+    val code: String,
+    val carNumber: String,
+    val driverName: String
 )
 
 data class StageTimeResult(

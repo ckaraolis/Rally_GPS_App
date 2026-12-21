@@ -10,7 +10,7 @@
   <title>Driver · Rally GPS</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="/css/app.css?v=apkparity6" />
+  <link rel="stylesheet" href="/css/app.css?v=joincode1" />
 </head>
 <body class="driver-body">
   <div class="tape" aria-hidden="true"></div>
@@ -24,15 +24,17 @@
 
     <section id="setupPanel" class="panel">
       <h1>Join the rally</h1>
+      <p class="hint">Enter the 8-character code from race control.</p>
       <form id="joinForm" class="join-form">
         <label>
-          Car number
-          <input id="carNumber" name="carNumber" inputmode="numeric" maxlength="8" placeholder="42" required autocomplete="off" />
+          Join code
+          <input id="joinCode" name="joinCode" maxlength="8" minlength="8" placeholder="RALLY2K7" required autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" />
         </label>
-        <label>
-          Driver name
-          <input id="driverName" name="driverName" maxlength="40" placeholder="Your name" required autocomplete="name" />
-        </label>
+        <div id="joinPreview" class="join-preview hidden" hidden>
+          <small>Assigned car</small>
+          <strong id="joinPreviewCar">#—</strong>
+          <span id="joinPreviewName"></span>
+        </div>
         <button type="submit" class="btn btn-amber">Continue</button>
       </form>
       <p id="setupError" class="error hidden"></p>
@@ -67,6 +69,7 @@
       <div id="tripMeterRoadBox" class="trip-meter-road hidden">
         <small>TERATRIP</small>
         <strong id="tripMeterRoadValue">0.00 km</strong>
+        <button id="tripMeterRoadReset" type="button" class="trip-meter-reset">Reset trip</button>
       </div>
     </section>
 
@@ -104,6 +107,7 @@
           <div id="tripMeterStageBox" class="trip-meter-stage hidden">
             <small>TERATRIP</small>
             <strong id="tripMeterStageValue">0.00 km</strong>
+            <button id="tripMeterStageReset" type="button" class="trip-meter-reset trip-meter-reset-stage">Reset trip</button>
           </div>
         </div>
       </div>
@@ -182,13 +186,11 @@
     </div>
   </main>
 
-  <button id="tripMeterResetFab" type="button" class="trip-meter-reset-fab hidden">Reset trip</button>
-
   <aside id="stageTimeBadge" class="stage-time-badge hidden" aria-live="polite">
     <small id="stageTimeLabel">STAGE TIME</small>
     <strong id="stageTimeValue">—</strong>
   </aside>
 
-  <script src="/js/driver.js?v=stopfix3"></script>
+  <script src="/js/driver.js?v=joincode1"></script>
 </body>
 </html>
