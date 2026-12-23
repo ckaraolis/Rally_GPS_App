@@ -4,7 +4,7 @@
 1. Open your Supabase project
 2. Go to **SQL Editor** → New query
 3. Paste and run the contents of `supabase/schema.sql`
-4. Also run `supabase/schema_join_codes.sql` so race control can issue driver join codes.
+4. Also run `supabase/schema_join_codes.sql` so race control can issue driver join codes. Re-run it after updates so each rally keeps its own entries.
 
 ## 2) Copy API keys
 Supabase → **Project Settings** → **API**:

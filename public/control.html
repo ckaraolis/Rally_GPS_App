@@ -8,136 +8,181 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <link rel="stylesheet" href="/css/app.css?v=joincode1" />
+  <link rel="stylesheet" href="/css/app.css?v=dashmenu2" />
 </head>
-<body class="control-body">
+<body class="control-body" data-page="live">
   <div class="tape" aria-hidden="true"></div>
-  <aside class="control-side">
-    <header>
+
+  <header class="control-top">
+    <div class="control-top-brand">
       <a class="back" href="/">Rally GPS</a>
-      <button id="logoutBtn" type="button" class="back logout-btn">Sign out</button>
-      <h1>Race control</h1>
-      <p class="lede tight">Follow every car here, then open the same feed in Google Earth Pro.</p>
-    </header>
+      <strong>Race control</strong>
+    </div>
+    <label class="control-rally-pick">
+      <span>Rally</span>
+      <select id="rallyPicker" aria-label="Choose rally">
+        <option value="">No rally yet</option>
+      </select>
+    </label>
+    <nav class="control-menu" aria-label="Race control pages">
+      <button type="button" class="control-menu-btn active" data-page="live">Live</button>
+      <button type="button" class="control-menu-btn" data-page="entries">Entries</button>
+      <button type="button" class="control-menu-btn" data-page="setup">Rallies</button>
+    </nav>
+    <button id="logoutBtn" type="button" class="back logout-btn">Sign out</button>
+  </header>
 
-    <div class="earth-box">
-      <p class="eyebrow">Rallies</p>
-      <p class="hint">Create a rally. Only a <strong>LIVE</strong> rally shows cars on the map. Ending it keeps history. Tap <strong>Go live again</strong> on an ended rally to relive it. Tap a rally to upload its KMZ.</p>
-      <form id="rallyForm" class="rally-form">
-        <label>
-          Rally name
-          <input id="rallyName" name="name" maxlength="80" placeholder="Cyprus Rally" required />
-        </label>
-        <div class="rally-dates">
-          <label>
-            Start date
-            <input id="rallyStart" name="startDate" type="date" />
-          </label>
-          <label>
-            End date
-            <input id="rallyEnd" name="endDate" type="date" />
-          </label>
+  <div id="pageLive" class="control-page control-live">
+    <aside class="control-side">
+      <header>
+        <p class="eyebrow">Current rally</p>
+        <h1 id="liveRallyName">Live map</h1>
+        <p id="liveRallyMeta" class="lede tight">Choose a rally in the top menu, then follow every car here.</p>
+      </header>
+
+      <section>
+        <p class="eyebrow">Cars on course</p>
+        <p id="mapModeHint" class="hint">Loading cars…</p>
+        <button id="refreshLostBtn" type="button" class="btn btn-ghost">Refresh lost cars</button>
+        <button id="clearCarsBtn" type="button" class="btn btn-ghost">Clear rally cars</button>
+        <p class="hint">Green = moving. Blue = stopped (road or stage). Red = SOS. Refresh holds last GPS.</p>
+        <ul id="carList" class="car-list">
+          <li class="empty">Waiting for drivers to start tracking…</li>
+        </ul>
+      </section>
+    </aside>
+    <div id="map" class="control-map"></div>
+  </div>
+
+  <div id="pageEntries" class="control-page control-page-wide hidden" hidden>
+    <main class="control-wide">
+      <header>
+        <p class="eyebrow">Entries</p>
+        <h1 id="entriesRallyName">Join codes</h1>
+        <p id="entriesRallyMeta" class="lede tight">Issue an 8-character code for each car in the selected rally. The driver types that code and sees the car number and name.</p>
+      </header>
+      <div class="entries-grid">
+        <div class="earth-box">
+          <p class="eyebrow">New entry</p>
+          <form id="joinCodeForm" class="rally-form">
+            <label>
+              Car number
+              <input id="joinCarNumber" name="carNumber" maxlength="8" placeholder="42" required autocomplete="off" />
+            </label>
+            <label>
+              Driver name
+              <input id="joinDriverName" name="driverName" maxlength="40" placeholder="Driver name" required autocomplete="off" />
+            </label>
+            <button type="submit" class="btn btn-amber">Generate code</button>
+          </form>
+          <p id="joinCodeIssued" class="join-code-issued hidden" hidden></p>
+          <p id="joinCodeStatus" class="hint"></p>
         </div>
-        <label class="rally-live-check">
-          <input id="rallyStartLive" type="checkbox" />
-          Start live now
-        </label>
-        <button type="submit" class="btn btn-amber">Create rally</button>
-      </form>
-      <p id="rallyStatus" class="hint"></p>
-      <ul id="rallyList" class="car-list">
-        <li class="empty">No rallies yet</li>
-      </ul>
-    </div>
-
-    <div class="earth-box">
-      <p class="eyebrow">Driver join codes</p>
-      <p class="hint">Issue an 8-character code for each car. The driver types that code in the app and sees this car number and name.</p>
-      <form id="joinCodeForm" class="rally-form">
-        <label>
-          Car number
-          <input id="joinCarNumber" name="carNumber" maxlength="8" placeholder="42" required autocomplete="off" />
-        </label>
-        <label>
-          Driver name
-          <input id="joinDriverName" name="driverName" maxlength="40" placeholder="Driver name" required autocomplete="off" />
-        </label>
-        <button type="submit" class="btn btn-amber">Generate code</button>
-      </form>
-      <p id="joinCodeIssued" class="join-code-issued hidden" hidden></p>
-      <p id="joinCodeStatus" class="hint"></p>
-      <ul id="joinCodeList" class="join-code-list">
-        <li class="empty">No join codes yet</li>
-      </ul>
-    </div>
-
-    <div class="earth-box">
-      <p class="eyebrow">Driver stop code</p>
-      <p class="hint">New rallies get a default organiser PIN (hashed on the server). While that rally is <strong>LIVE</strong>, driver phones must enter it to stop tracking — they never see the preset. Change or clear it here. This is not the race control sign-in password. HQ should see a <strong>STOP LOCK</strong> badge once the hash is saved.</p>
-      <p id="stopCodeStatus" class="hint">Create a rally — a default stop lock is applied automatically.</p>
-      <form id="stopCodeForm" class="rally-form">
-        <label>
-          New PIN
-          <input id="stopCodeInput" name="driver-stop-code" type="password" inputmode="numeric" maxlength="6" autocomplete="off" pattern="[0-9]*" placeholder="4–6 digits" />
-        </label>
-        <button type="submit" class="btn btn-amber">Save stop code</button>
-        <button id="clearStopCode" type="button" class="btn btn-ghost">Clear stop code</button>
-      </form>
-    </div>
-    <div class="earth-box">
-      <p class="eyebrow">Google Earth</p>
-      <a class="btn btn-amber" href="/earth-link.kml">Open in Google Earth</a>
-      <button id="copyLink" type="button" class="btn btn-ghost">Copy live KML URL</button>
-      <p class="hint">Download Google Earth Pro (free). Open the downloaded <code>Rally_Live_Tracking.kml</code> file. Cars update every 4 seconds while Earth stays open.</p>
-    </div>
-
-    <div class="earth-box">
-      <p class="eyebrow">Rally route</p>
-      <p class="hint">Upload a KMZ/KML <strong>for the selected rally</strong> only. Other events keep their own routes. <strong>Blue</strong> paths = road, <strong>Red</strong> paths = stages. TC / Start / Finish / Stop / Refueling use Google Earth icons on the map. Upload a PNG here only if you want to replace one.</p>
-      <p id="routeTarget" class="hint"></p>
-      <label class="route-option" id="showStageStartFinishLabel" hidden>
-        <input id="showStageStartFinish" type="checkbox" />
-        Show stage Start / Finish on map
-        <span class="hint">Pins at each special-stage line ends (ALGE timing points).</span>
-      </label>
-      <div id="pinIconPack" class="pin-icon-pack" hidden></div>
-      <label class="file-btn">
-        Upload KMZ / KML
-        <input id="routeFile" type="file" accept=".kmz,.kml,application/vnd.google-earth.kmz,application/vnd.google-earth.kml+xml" hidden />
-      </label>
-      <button id="clearRoutes" type="button" class="btn btn-ghost">Clear this rally’s route</button>
-      <p id="routeStatus" class="hint"></p>
-      <div class="route-tabs" role="tablist" aria-label="Route categories">
-        <button type="button" class="route-tab active" role="tab" data-route-tab="all" aria-selected="true" aria-controls="sectionList">
-          All <span class="route-tab-count">0</span>
-        </button>
-        <button type="button" class="route-tab" role="tab" data-route-tab="stage" aria-selected="false" aria-controls="sectionList">
-          Stages <span class="route-tab-count">0</span>
-        </button>
-        <button type="button" class="route-tab" role="tab" data-route-tab="road" aria-selected="false" aria-controls="sectionList">
-          Road <span class="route-tab-count">0</span>
-        </button>
-        <button type="button" class="route-tab" role="tab" data-route-tab="pins" aria-selected="false" aria-controls="sectionList">
-          Time controls <span class="route-tab-count">0</span>
-        </button>
+        <div class="earth-box">
+          <p class="eyebrow">Issued codes</p>
+          <ul id="joinCodeList" class="join-code-list">
+            <li class="empty">No join codes yet</li>
+          </ul>
+        </div>
       </div>
-      <ul id="sectionList" class="car-list" role="tabpanel">
-        <li class="empty">No route uploaded yet</li>
-      </ul>
-    </div>
+    </main>
+  </div>
 
-    <section>
-      <p class="eyebrow">Cars on course</p>
-      <p id="mapModeHint" class="hint">Loading cars…</p>
-      <button id="refreshLostBtn" type="button" class="btn btn-ghost">Refresh lost cars</button>
-      <button id="clearCarsBtn" type="button" class="btn btn-ghost">Clear rally cars</button>
-      <p class="hint">Green = moving. Blue = stopped (road or stage). Red = SOS. Refresh holds last GPS.</p>
-      <ul id="carList" class="car-list">
-        <li class="empty">Waiting for drivers to start tracking…</li>
-      </ul>
-    </section>
-  </aside>
-  <div id="map" class="control-map"></div>
+  <div id="pageSetup" class="control-page control-page-wide hidden" hidden>
+    <main class="control-wide">
+      <header>
+        <p class="eyebrow">Rallies</p>
+        <h1>Setup</h1>
+        <p class="lede tight">Create a rally, put it live, upload its KMZ, and set the driver stop code. The top menu chooses which rally the rest of HQ is looking at.</p>
+      </header>
+
+      <div class="earth-box">
+        <p class="eyebrow">Create rally</p>
+        <p class="hint">Only a <strong>LIVE</strong> rally shows cars on the map. Ending it keeps history. Use <strong>Go live again</strong> on an ended rally to relive it.</p>
+        <form id="rallyForm" class="rally-form">
+          <label>
+            Rally name
+            <input id="rallyName" name="name" maxlength="80" placeholder="Cyprus Rally" required />
+          </label>
+          <div class="rally-dates">
+            <label>
+              Start date
+              <input id="rallyStart" name="startDate" type="date" />
+            </label>
+            <label>
+              End date
+              <input id="rallyEnd" name="endDate" type="date" />
+            </label>
+          </div>
+          <label class="rally-live-check">
+            <input id="rallyStartLive" type="checkbox" />
+            Start live now
+          </label>
+          <button type="submit" class="btn btn-amber">Create rally</button>
+        </form>
+        <p id="rallyStatus" class="hint"></p>
+        <ul id="rallyList" class="car-list">
+          <li class="empty">No rallies yet</li>
+        </ul>
+      </div>
+
+      <div class="earth-box">
+        <p class="eyebrow">Driver stop code</p>
+        <p class="hint">New rallies get a default organiser PIN (hashed on the server). While that rally is <strong>LIVE</strong>, driver phones must enter it to stop tracking — they never see the preset. Change or clear it here. This is not the race control sign-in password. HQ should see a <strong>STOP LOCK</strong> badge once the hash is saved.</p>
+        <p id="stopCodeStatus" class="hint">Create a rally — a default stop lock is applied automatically.</p>
+        <form id="stopCodeForm" class="rally-form">
+          <label>
+            New PIN
+            <input id="stopCodeInput" name="driver-stop-code" type="password" inputmode="numeric" maxlength="6" autocomplete="off" pattern="[0-9]*" placeholder="4–6 digits" />
+          </label>
+          <button type="submit" class="btn btn-amber">Save stop code</button>
+          <button id="clearStopCode" type="button" class="btn btn-ghost">Clear stop code</button>
+        </form>
+      </div>
+
+      <div class="earth-box">
+        <p class="eyebrow">Google Earth</p>
+        <a class="btn btn-amber" href="/earth-link.kml">Open in Google Earth</a>
+        <button id="copyLink" type="button" class="btn btn-ghost">Copy live KML URL</button>
+        <p class="hint">Download Google Earth Pro (free). Open the downloaded <code>Rally_Live_Tracking.kml</code> file. Cars update every 4 seconds while Earth stays open.</p>
+      </div>
+
+      <div class="earth-box">
+        <p class="eyebrow">Rally route</p>
+        <p class="hint">Upload a KMZ/KML <strong>for the selected rally</strong> only. Other events keep their own routes. <strong>Blue</strong> paths = road, <strong>Red</strong> paths = stages. TC / Start / Finish / Stop / Refueling use Google Earth icons on the map. Upload a PNG here only if you want to replace one.</p>
+        <p id="routeTarget" class="hint"></p>
+        <label class="route-option" id="showStageStartFinishLabel" hidden>
+          <input id="showStageStartFinish" type="checkbox" />
+          Show stage Start / Finish on map
+          <span class="hint">Pins at each special-stage line ends (ALGE timing points).</span>
+        </label>
+        <div id="pinIconPack" class="pin-icon-pack" hidden></div>
+        <label class="file-btn">
+          Upload KMZ / KML
+          <input id="routeFile" type="file" accept=".kmz,.kml,application/vnd.google-earth.kmz,application/vnd.google-earth.kml+xml" hidden />
+        </label>
+        <button id="clearRoutes" type="button" class="btn btn-ghost">Clear this rally’s route</button>
+        <p id="routeStatus" class="hint"></p>
+        <div class="route-tabs" role="tablist" aria-label="Route categories">
+          <button type="button" class="route-tab active" role="tab" data-route-tab="all" aria-selected="true" aria-controls="sectionList">
+            All <span class="route-tab-count">0</span>
+          </button>
+          <button type="button" class="route-tab" role="tab" data-route-tab="stage" aria-selected="false" aria-controls="sectionList">
+            Stages <span class="route-tab-count">0</span>
+          </button>
+          <button type="button" class="route-tab" role="tab" data-route-tab="road" aria-selected="false" aria-controls="sectionList">
+            Road <span class="route-tab-count">0</span>
+          </button>
+          <button type="button" class="route-tab" role="tab" data-route-tab="pins" aria-selected="false" aria-controls="sectionList">
+            Time controls <span class="route-tab-count">0</span>
+          </button>
+        </div>
+        <ul id="sectionList" class="car-list" role="tabpanel">
+          <li class="empty">No route uploaded yet</li>
+        </ul>
+      </div>
+    </main>
+  </div>
 
   <div id="redFlagModal" class="flag-modal hidden" role="dialog" aria-modal="true" aria-labelledby="redFlagModalTitle" hidden>
     <div class="flag-modal-card">
@@ -159,6 +204,6 @@
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="/js/control.js?v=joincode1"></script>
+  <script src="/js/control.js?v=dashmenu2"></script>
 </body>
 </html>

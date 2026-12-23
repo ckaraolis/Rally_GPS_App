@@ -504,11 +504,12 @@ body:has(#stagePanel:not(.hidden)) .driver-top .settings-gear {
 
 .control-body {
   display: grid;
-  grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
-  grid-template-rows: 8px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 8px auto minmax(0, 1fr);
   grid-template-areas:
-    "tape tape"
-    "side map";
+    "tape"
+    "top"
+    "page";
   height: 100vh;
   height: 100dvh;
   min-height: 100vh;
@@ -519,15 +520,107 @@ body:has(#stagePanel:not(.hidden)) .driver-top .settings-gear {
   grid-area: tape;
   height: 8px;
 }
+.control-top {
+  grid-area: top;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 10px 16px;
+  padding-left: max(16px, env(safe-area-inset-left));
+  padding-right: max(16px, env(safe-area-inset-right));
+  background: #14150f;
+  border-bottom: 1px solid var(--line);
+}
+.control-top-brand {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.control-top-brand strong {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 1.15rem;
+}
+.control-rally-pick {
+  display: grid;
+  gap: 2px;
+  min-width: min(280px, 100%);
+  flex: 1 1 220px;
+}
+.control-rally-pick span {
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-size: 0.75rem;
+}
+.control-rally-pick select,
+.control-top select {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  background: var(--input-bg);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 1.05rem;
+}
+.control-menu {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.control-menu-btn {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 1rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+.control-menu-btn.active {
+  border-color: var(--amber);
+  color: var(--amber);
+}
+.control-page {
+  grid-area: page;
+  min-height: 0;
+  min-width: 0;
+}
+.control-live {
+  display: grid;
+  grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);
+  min-height: 0;
+}
+.control-page-wide {
+  overflow: auto;
+}
+.control-wide {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 24px;
+  padding-left: max(24px, env(safe-area-inset-left));
+  padding-right: max(24px, env(safe-area-inset-right));
+  padding-bottom: max(32px, env(safe-area-inset-bottom));
+}
+.control-wide h1,
+.control-side h1 { font-size: clamp(2rem, 5vw, 3.2rem); }
+.entries-grid {
+  display: grid;
+  grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
 .control-side {
-  grid-area: side;
   border-right: 1px solid var(--line);
   background: #14150f;
   overflow: auto;
   min-height: 0;
   min-width: 0;
 }
-.control-side h1 { font-size: 3rem; }
 .earth-box {
   margin: 24px 0;
   padding: 16px;
@@ -558,7 +651,6 @@ body:has(#stagePanel:not(.hidden)) .driver-top .settings-gear {
 }
 .control-map,
 #map.control-map {
-  grid-area: map;
   width: 100%;
   height: 100%;
   min-width: 0;
@@ -1309,12 +1401,14 @@ img.kmz-ge-icon,
 
 @media (max-width: 860px) {
   .control-body {
+    grid-template-rows: 8px auto minmax(0, 1fr);
+  }
+  .control-live {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: 8px minmax(160px, 38dvh) minmax(0, 1fr);
-    grid-template-areas:
-      "tape"
-      "side"
-      "map";
+    grid-template-rows: minmax(160px, 38dvh) minmax(0, 1fr);
+  }
+  .entries-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
   .control-map,
   #map.control-map {
@@ -1629,12 +1723,11 @@ img.kmz-ge-icon,
 
   .control-body > .tape { height: 4px; }
   .control-body {
-    grid-template-columns: minmax(240px, 38vw) minmax(0, 1fr);
-    grid-template-rows: 4px minmax(0, 1fr);
-    grid-template-areas:
-      "tape tape"
-      "side map";
+    grid-template-rows: 4px auto minmax(0, 1fr);
     height: 100dvh;
+  }
+  .control-live {
+    grid-template-columns: minmax(240px, 38vw) minmax(0, 1fr);
   }
   .control-side {
     max-height: none;

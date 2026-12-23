@@ -107,6 +107,115 @@ function persistSelectedRally(id) {
   else sessionStorage.removeItem("rallyRouteId");
 }
 
+const CONTROL_PAGES = ["live", "entries", "setup"];
+
+function currentControlPage() {
+  const hash = String(location.hash || "").replace(/^#/, "");
+  return CONTROL_PAGES.includes(hash) ? hash : "live";
+}
+
+function updateRallyHeadings() {
+  const rally = routeRally();
+  const liveName = document.getElementById("liveRallyName");
+  const liveMeta = document.getElementById("liveRallyMeta");
+  const entriesName = document.getElementById("entriesRallyName");
+  const entriesMeta = document.getElementById("entriesRallyMeta");
+  if (!rally) {
+    if (liveName) liveName.textContent = "Live map";
+    if (liveMeta) liveMeta.textContent = "Choose a rally in the top menu, then follow every car here.";
+    if (entriesName) entriesName.textContent = "Join codes";
+    if (entriesMeta) entriesMeta.textContent = "Choose a rally in the top menu, then issue join codes for its entries.";
+    return;
+  }
+  const status = String(rally.status || "draft").toUpperCase();
+  if (liveName) liveName.textContent = rally.name;
+  if (liveMeta) liveMeta.textContent = `${status} · ${rallyDatesSafe(rally)}`;
+  if (entriesName) entriesName.textContent = rally.name;
+  if (entriesMeta) {
+    entriesMeta.textContent = `Entries for this rally. Issue an 8-character code for each car. The driver types that code and sees the car number and name.`;
+  }
+}
+
+function rallyDatesSafe(rally) {
+  if (!rally) return "No dates";
+  if (rally.startDate && rally.endDate) return `${rally.startDate} → ${rally.endDate}`;
+  if (rally.startDate) return `From ${rally.startDate}`;
+  if (rally.endDate) return `Until ${rally.endDate}`;
+  return "No dates";
+}
+
+function renderRallyPicker() {
+  const picker = document.getElementById("rallyPicker");
+  if (!picker) return;
+  const activeId = routeRallyId() || "";
+  picker.innerHTML = "";
+  if (!rallyCache.length) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = "No rally yet";
+    picker.appendChild(option);
+    picker.disabled = true;
+    return;
+  }
+  picker.disabled = false;
+  for (const rally of rallyCache) {
+    const option = document.createElement("option");
+    option.value = rally.id;
+    option.textContent = `${rally.name} · ${String(rally.status || "draft").toUpperCase()}`;
+    picker.appendChild(option);
+  }
+  picker.value = activeId;
+}
+
+async function syncSelectedRallyView() {
+  const rally = routeRally();
+  updateRallyHeadings();
+  renderRallyPicker();
+  if (!rally) {
+    viewingRallyId = null;
+    historyCars = [];
+    return;
+  }
+  if (rally.status === "ended") {
+    if (viewingRallyId !== rally.id) await viewRallyHistory(rally.id);
+    return;
+  }
+  viewingRallyId = null;
+  historyCars = [];
+}
+
+async function selectRally(id) {
+  persistSelectedRally(id || null);
+  showJoinCodeIssued(null);
+  const status = document.getElementById("joinCodeStatus");
+  if (status) status.textContent = "";
+  await syncSelectedRallyView();
+  await refresh();
+  await refreshSections();
+  await refreshJoinCodes();
+  renderRallyList(rallyCache, liveRally);
+}
+
+function showControlPage(page) {
+  const next = CONTROL_PAGES.includes(page) ? page : "live";
+  document.body.dataset.page = next;
+  for (const name of CONTROL_PAGES) {
+    const el = document.getElementById(`page${name[0].toUpperCase()}${name.slice(1)}`);
+    if (!el) continue;
+    const on = name === next;
+    el.hidden = !on;
+    el.classList.toggle("hidden", !on);
+  }
+  for (const btn of document.querySelectorAll(".control-menu-btn")) {
+    btn.classList.toggle("active", btn.getAttribute("data-page") === next);
+  }
+  if (location.hash.replace(/^#/, "") !== next) {
+    history.replaceState(null, "", `#${next}`);
+  }
+  if (next === "live") scheduleMapResize();
+  if (next === "entries") refreshJoinCodes();
+}
+
 function routeRallyId() {
   if (viewingRallyId) return viewingRallyId;
   if (selectedRallyId && rallyCache.some((rally) => rally.id === selectedRallyId)) return selectedRallyId;
@@ -132,6 +241,7 @@ function updateRouteTarget() {
     renderPinIconSlots();
     syncShowStageStartFinishToggle(null);
     updateStopCodePanel();
+    updateRallyHeadings();
     return;
   }
   if (routeFile) routeFile.disabled = false;
@@ -143,6 +253,7 @@ function updateRouteTarget() {
   renderPinIconSlots();
   syncShowStageStartFinishToggle(rally);
   updateStopCodePanel();
+  updateRallyHeadings();
 }
 
 function syncShowStageStartFinishToggle(rally) {
@@ -306,6 +417,7 @@ rallyForm.addEventListener("submit", async (event) => {
     await refreshRallies();
     await refresh();
     await refreshSections();
+    await refreshJoinCodes();
   } catch (err) {
     rallyStatus.textContent = err.message || "Could not create rally";
   }
@@ -421,11 +533,14 @@ async function refreshRallies() {
     if (!res.ok) throw new Error(data.error || "Could not load rallies");
     ralliesReady = true;
     rallyCache = data.rallies || [];
-    if (selectedRallyId && !rallyCache.some((rally) => rally.id === selectedRallyId)) {
+    if (!selectedRallyId || !rallyCache.some((rally) => rally.id === selectedRallyId)) {
       persistSelectedRally(data.liveRally?.id || rallyCache[0]?.id || null);
     }
+    liveRally = data.liveRally || liveRally;
     renderRallyList(rallyCache, data.liveRally || null);
+    await syncSelectedRallyView();
     updateRouteTarget();
+    renderRallyPicker();
   } catch (err) {
     ralliesReady = false;
     document.getElementById("rallyList").innerHTML =
@@ -488,15 +603,7 @@ function renderRallyList(rallies, live) {
 
   for (const row of list.querySelectorAll("li[data-rally]")) {
     row.addEventListener("click", async () => {
-      const id = row.getAttribute("data-rally");
-      persistSelectedRally(id);
-      if (viewingRallyId && viewingRallyId !== id) {
-        viewingRallyId = null;
-        historyCars = [];
-        await refresh();
-      }
-      renderRallyList(rallies, live);
-      await refreshSections();
+      await selectRally(row.getAttribute("data-rally"));
     });
   }
 
@@ -551,9 +658,11 @@ function renderRallyList(rallies, live) {
       event.stopPropagation();
       viewingRallyId = null;
       historyCars = [];
+      if (live?.id) persistSelectedRally(live.id);
       await refreshRallies();
       await refresh();
       await refreshSections();
+      await refreshJoinCodes();
     });
   }
   for (const btn of list.querySelectorAll("button[data-rally-delete]")) {
@@ -572,6 +681,7 @@ function renderRallyList(rallies, live) {
       await refreshRallies();
       await refresh();
       await refreshSections();
+      await refreshJoinCodes();
     });
   }
 }
@@ -639,16 +749,23 @@ async function refresh() {
   if (data.ralliesReady === false) ralliesReady = false;
   else if (data.ralliesReady === true) ralliesReady = true;
 
-  // History view must not hide a LIVE session — phones keep sending GPS.
-  if (viewingRallyId && liveRally) {
-    viewingRallyId = null;
-    historyCars = [];
-  }
-
-  if (viewingRallyId) {
+  const selected = routeRally();
+  if (selected?.status === "ended" || viewingRallyId) {
+    if (selected?.id && viewingRallyId !== selected.id) {
+      await viewRallyHistory(selected.id);
+    }
     renderList(historyCars, { history: true });
     renderMap(historyCars);
-    mapModeHint.textContent = `History view — live GPS is paused here. Tap Back to live / a LIVE rally to see cars on course.`;
+    mapModeHint.textContent = liveRally
+      ? `History: ${selected?.name || "rally"}. ${liveRally.name} is still LIVE — choose it in the top menu to follow cars.`
+      : `History: ${selected?.name || "rally"} — map shows saved cars from this event.`;
+    return;
+  }
+
+  if (selected && selected.status !== "live") {
+    renderList([]);
+    renderMap([]);
+    mapModeHint.textContent = `${selected.name} is DRAFT. Go live on the Rallies page to track cars.`;
     return;
   }
 
@@ -1749,7 +1866,19 @@ async function refreshJoinCodes() {
   const status = document.getElementById("joinCodeStatus");
   if (!list) return;
   try {
-    const res = await fetch("/api/join-codes");
+    const rallyId = routeRallyId();
+    const form = document.getElementById("joinCodeForm");
+    if (form) {
+      for (const field of form.querySelectorAll("input,button")) field.disabled = !rallyId;
+    }
+    if (!rallyId) {
+      list.innerHTML = '<li class="empty">Choose a rally in the top menu</li>';
+      if (status) status.textContent = "Create or choose a rally first.";
+      showJoinCodeIssued(null);
+      return;
+    }
+    if (status && /choose a rally/i.test(status.textContent || "")) status.textContent = "";
+    const res = await fetch(`/api/join-codes?rallyId=${encodeURIComponent(rallyId)}`);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || "Could not load join codes");
     const codes = Array.isArray(data.codes) ? data.codes : [];
@@ -1759,6 +1888,7 @@ async function refreshJoinCodes() {
       empty.className = "empty";
       empty.textContent = "No join codes yet";
       list.appendChild(empty);
+      if (status && !status.textContent) status.textContent = "No join codes yet for this rally.";
       return;
     }
     for (const row of codes) {
@@ -1823,12 +1953,17 @@ async function refreshJoinCodes() {
 
 async function generateJoinCodeFor(carNumber, driverName) {
   const status = document.getElementById("joinCodeStatus");
+  const rallyId = routeRallyId();
+  if (!rallyId) {
+    if (status) status.textContent = "Choose a rally first.";
+    throw new Error("Choose a rally first.");
+  }
   if (status) status.textContent = "Generating code…";
   try {
     const res = await fetch("/api/join-codes", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ carNumber, driverName }),
+      body: JSON.stringify({ rallyId, carNumber, driverName }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || "Could not generate join code");
@@ -1859,8 +1994,23 @@ document.getElementById("joinCodeForm")?.addEventListener("submit", async (event
   }
 });
 
+document.getElementById("rallyPicker")?.addEventListener("change", async (event) => {
+  await selectRally(event.target.value);
+});
+
+for (const btn of document.querySelectorAll(".control-menu-btn")) {
+  btn.addEventListener("click", () => {
+    showControlPage(btn.getAttribute("data-page"));
+  });
+}
+
+window.addEventListener("hashchange", () => {
+  showControlPage(currentControlPage());
+});
+
 ensureControlAuth().then(async (ok) => {
   if (!ok) return;
+  showControlPage(currentControlPage());
   await refreshRallies();
   refresh();
   refreshSections();

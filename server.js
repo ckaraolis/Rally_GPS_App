@@ -824,8 +824,8 @@ async function issuedJoinFromRequest(rawCode) {
   return issued;
 }
 
-async function issueJoinCode(carNumber, driverName) {
-  await store.deleteJoinCodesForCar(carNumber);
+async function issueJoinCode(carNumber, driverName, rallyId) {
+  await store.deleteJoinCodesForCar(carNumber, rallyId);
   for (let attempt = 0; attempt < 16; attempt += 1) {
     const code = generateJoinCode();
     const clash = await store.findJoinCode(code);
@@ -833,6 +833,7 @@ async function issueJoinCode(carNumber, driverName) {
     try {
       return await store.saveJoinCode({
         code,
+        rallyId,
         carNumber,
         driverName,
         createdAt: new Date().toISOString(),
@@ -850,20 +851,32 @@ async function issueJoinCode(carNumber, driverName) {
 
 app.get(
   "/api/join-codes",
-  asyncHandler(async (_req, res) => {
-    res.json({ codes: await store.listJoinCodes() });
+  asyncHandler(async (req, res) => {
+    const rallyId = String(req.query.rallyId || "").trim();
+    if (!rallyId) {
+      return res.status(400).json({ error: "Choose a rally first." });
+    }
+    const rally = await store.getRally(rallyId);
+    if (!rally) return res.status(404).json({ error: "Rally not found." });
+    res.json({ rallyId, codes: await store.listJoinCodes(rallyId) });
   })
 );
 
 app.post(
   "/api/join-codes",
   asyncHandler(async (req, res) => {
+    const rallyId = String(req.body.rallyId || "").trim();
     const carNumber = String(req.body.carNumber || "").trim().slice(0, 8);
     const driverName = String(req.body.driverName || "").trim().slice(0, 40);
+    if (!rallyId) {
+      return res.status(400).json({ error: "Choose a rally first." });
+    }
     if (!carNumber || !driverName) {
       return res.status(400).json({ error: "Car number and driver name are required." });
     }
-    const issued = await issueJoinCode(carNumber, driverName);
+    const rally = await store.getRally(rallyId);
+    if (!rally) return res.status(404).json({ error: "Rally not found." });
+    const issued = await issueJoinCode(carNumber, driverName, rallyId);
     res.json(issued);
   })
 );
@@ -1551,6 +1564,7 @@ app.delete(
   asyncHandler(async (req, res) => {
     const rally = await store.getRally(req.params.id);
     if (!rally) return res.status(404).json({ error: "Rally not found." });
+    await store.deleteJoinCodesForRally(req.params.id).catch(() => {});
     await store.deleteRally(req.params.id);
     res.json({ ok: true });
   })
