@@ -759,7 +759,7 @@ async function refresh() {
     mapModeHint.textContent = liveRally
       ? `History: ${selected?.name || "rally"}. ${liveRally.name} is still LIVE — choose it in the top menu to follow cars.`
       : `History: ${selected?.name || "rally"} — map shows saved cars from this event.`;
-    return;
+    return true;
   }
 
   if (selected && selected.status !== "live") {
@@ -1557,103 +1557,130 @@ function renderRouteLayers(sections) {
   }
 }
 
-function renderList(cars, { history = false } = {}) {
+let listCars = [];
+let listHistory = false;
+let carListBound = false;
+
+function carHasTrail(car) {
+  return (car.trailCount || 0) > 1 || (Array.isArray(car.trail) && car.trail.length > 1);
+}
+
+function carStateLabel(car) {
+  const held = Boolean(car.reconnectRequested);
+  if (car.live) return held ? "LIVE · LAST GPS" : "LIVE";
+  if (car.tracking) return "NO SIGNAL · LAST GPS";
+  return "STOPPED";
+}
+
+function carStatusHtml(car) {
+  const speed = car.last?.speed == null ? "—" : `${Math.round(car.last.speed * 3.6)} km/h`;
+  const crew = car.crewStatus?.status;
+  const crewLabel = crew === "sos" ? "RED SOS" : crew === "ok" ? "GREEN OK" : "";
+  const flagLabel =
+    car.flagStatus === "red"
+      ? car.flagAcked
+        ? ' · <span class="flag-acked">RED FLAG ACKED</span>'
+        : ' · <span class="flag-waiting">RED FLAG WAITING</span>'
+      : "";
+  const motionLabel =
+    carMotion(car) === "sos" ? "SOS" : carMotion(car) === "moving" ? "MOVING" : "STOPPED";
+  return `${carStateLabel(car)} · ${motionLabel} · ${speed} · ${ageLabel(car.last?.ts)}${
+    crewLabel ? ` · ${crewLabel}` : ""
+  }${flagLabel}`;
+}
+
+function ensureCarRow(list, car) {
+  const id = String(car.id);
+  let row = list.querySelector(`li.car-row[data-id="${CSS.escape(id)}"]`);
+  if (row) return row;
+  row = document.createElement("li");
+  row.className = "car-row";
+  row.dataset.id = id;
+  row.innerHTML = `<span class="dot"></span>
+    <div>
+      <strong></strong>
+      <small class="car-status"></small>
+      <small class="section-line"></small>
+      <div class="car-actions">
+        <button type="button" class="mini-toggle" data-route="${escapeHtml(id)}">Show route</button>
+        <a class="mini-toggle gpx-link" download hidden>GPX</a>
+        <button type="button" class="mini-toggle" data-refresh="${escapeHtml(id)}" hidden>Refresh</button>
+      </div>
+    </div>`;
+  list.appendChild(row);
+  return row;
+}
+
+function updateCarRow(row, car, history) {
+  const hasTrail = carHasTrail(car);
+  const showing = visibleTrails.has(car.id);
+  const color = markerColor(car);
+  const dot = row.querySelector(".dot");
+  const title = row.querySelector("strong");
+  const status = row.querySelector(".car-status");
+  const section = row.querySelector(".section-line");
+  const routeBtn = row.querySelector("button[data-route]");
+  const gpx = row.querySelector(".gpx-link");
+  const refreshBtn = row.querySelector("button[data-refresh]");
+  if (dot) dot.style.background = color;
+  if (title) title.textContent = `#${car.carNumber} ${car.driverName}`;
+  if (status) status.innerHTML = carStatusHtml(car);
+  if (section) section.textContent = car.section?.label || "Off route";
+  if (routeBtn) {
+    routeBtn.disabled = !hasTrail;
+    routeBtn.classList.toggle("active", showing);
+    routeBtn.textContent = showing ? "Hide route" : "Show route";
+  }
+  if (gpx) {
+    const showGpx = hasTrail && !history;
+    gpx.hidden = !showGpx;
+    if (showGpx) gpx.href = `/api/cars/${encodeURIComponent(car.id)}/track.gpx`;
+  }
+  if (refreshBtn) {
+    const showRefresh = Boolean(car.tracking) && !history;
+    refreshBtn.hidden = !showRefresh;
+    if (showRefresh && !refreshBtn.disabled) refreshBtn.textContent = "Refresh";
+  }
+}
+
+function bindCarList() {
   const list = document.getElementById("carList");
-  if (!cars.length) {
-    list.innerHTML = '<li class="empty">Waiting for drivers to start tracking…</li>';
-    return;
-  }
-  list.innerHTML = cars
-    .map((car) => {
-      const held = Boolean(car.reconnectRequested);
-      const state = car.live
-        ? held
-          ? "LIVE · LAST GPS"
-          : "LIVE"
-        : car.tracking
-          ? "NO SIGNAL · LAST GPS"
-          : "STOPPED";
-      const speed =
-        car.last?.speed == null ? "—" : `${Math.round(car.last.speed * 3.6)} km/h`;
-      const section = car.section?.label || "Off route";
-      const crew = car.crewStatus?.status;
-      const crewLabel =
-        crew === "sos" ? "RED SOS" : crew === "ok" ? "GREEN OK" : "";
-      const flagLabel =
-        car.flagStatus === "red"
-          ? car.flagAcked
-            ? ' · <span class="flag-acked">RED FLAG ACKED</span>'
-            : ' · <span class="flag-waiting">RED FLAG WAITING</span>'
-          : "";
-      const color = markerColor(car);
-      const motionLabel =
-        carMotion(car) === "sos" ? "SOS" : carMotion(car) === "moving" ? "MOVING" : "STOPPED";
-      const hasTrail = (car.trailCount || 0) > 1 || (Array.isArray(car.trail) && car.trail.length > 1);
-      const showing = visibleTrails.has(car.id);
-      return `<li class="car-row" data-id="${car.id}">
-        <span class="dot" style="background:${color}"></span>
-        <div>
-          <strong>#${escapeHtml(car.carNumber)} ${escapeHtml(car.driverName)}</strong>
-          <small>${state} · ${motionLabel} · ${speed} · ${ageLabel(car.last?.ts)}${crewLabel ? ` · ${crewLabel}` : ""}${flagLabel}</small>
-          <small class="section-line">${escapeHtml(section)}</small>
-          <div class="car-actions">
-            <button type="button" class="mini-toggle${showing ? " active" : ""}" data-route="${car.id}" ${
-              hasTrail ? "" : "disabled"
-            }>${showing ? "Hide route" : "Show route"}</button>
-            ${
-              hasTrail && !history
-                ? `<a class="mini-toggle" href="/api/cars/${encodeURIComponent(
-                    car.id
-                  )}/track.gpx" download>GPX</a>`
-                : ""
-            }
-            ${
-              car.tracking && !history
-                ? `<button type="button" class="mini-toggle" data-refresh="${car.id}">Refresh</button>`
-                : ""
-            }
-          </div>
-        </div>
-      </li>`;
-    })
-    .join("");
-
-  for (const row of list.querySelectorAll("li[data-id]")) {
-    row.addEventListener("click", (event) => {
-      if (event.target.closest("a, button")) return;
-      const car = cars.find((c) => c.id === row.dataset.id);
-      if (!car?.last) return;
-      map.flyTo([car.last.lat, car.last.lon], 14);
-      const marker = markers.get(car.id);
-      if (marker) marker.openPopup();
-    });
-  }
-
-  for (const btn of list.querySelectorAll("button[data-route]")) {
-    btn.addEventListener("click", async (event) => {
+  if (!list || carListBound) return;
+  carListBound = true;
+  list.addEventListener("click", async (event) => {
+    const routeBtn = event.target.closest("button[data-route]");
+    if (routeBtn && list.contains(routeBtn)) {
       event.stopPropagation();
-      const id = btn.getAttribute("data-route");
-      if (visibleTrails.has(id)) hideCarTrail(id);
-      else if (history) {
-        visibleTrails.add(id);
-        const car = cars.find((c) => c.id === id);
-        if (car) drawCarTrail(car, { fit: true });
-      } else await showCarTrail(id, { fit: true });
-      renderList(latestCars);
-    });
-  }
+      if (routeBtn.disabled) return;
+      const id = routeBtn.getAttribute("data-route");
+      try {
+        if (visibleTrails.has(id)) hideCarTrail(id);
+        else if (listHistory) {
+          visibleTrails.add(id);
+          const car = listCars.find((c) => c.id === id);
+          if (car) drawCarTrail(car, { fit: true });
+        } else {
+          await showCarTrail(id, { fit: true });
+        }
+      } catch (err) {
+        routeBtn.textContent = err.message || "Route failed";
+        return;
+      }
+      renderList(listCars, { history: listHistory });
+      return;
+    }
 
-  for (const btn of list.querySelectorAll("button[data-refresh]")) {
-    btn.addEventListener("click", async (event) => {
+    const refreshBtn = event.target.closest("button[data-refresh]");
+    if (refreshBtn && list.contains(refreshBtn)) {
       event.stopPropagation();
-      const id = btn.getAttribute("data-refresh");
-      btn.disabled = true;
-      btn.textContent = "Sending…";
+      const id = refreshBtn.getAttribute("data-refresh");
+      refreshBtn.disabled = true;
+      refreshBtn.textContent = "Sending…";
       try {
         const res = await fetch(`/api/cars/${encodeURIComponent(id)}/refresh`, { method: "POST" });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || "Refresh failed");
-        btn.textContent = "Refresh sent";
+        refreshBtn.textContent = "Refresh sent";
         const car = latestCars.find((c) => c.id === id);
         if (car) car.reconnectRequested = true;
         await refresh();
@@ -1663,10 +1690,42 @@ function renderList(cars, { history = false } = {}) {
           markers.get(id)?.openPopup();
         }
       } catch (err) {
-        btn.disabled = false;
-        btn.textContent = err.message || "Failed";
+        refreshBtn.disabled = false;
+        refreshBtn.textContent = err.message || "Failed";
+      } finally {
+        refreshBtn.disabled = false;
       }
-    });
+      return;
+    }
+
+    if (event.target.closest("a, button")) return;
+    const row = event.target.closest("li[data-id]");
+    if (!row || !list.contains(row)) return;
+    const car = listCars.find((c) => c.id === row.dataset.id);
+    if (!car?.last) return;
+    map.flyTo([car.last.lat, car.last.lon], 14);
+    markers.get(car.id)?.openPopup();
+  });
+}
+
+function renderList(cars, { history = false } = {}) {
+  const list = document.getElementById("carList");
+  if (!list) return;
+  bindCarList();
+  listCars = Array.isArray(cars) ? cars : [];
+  listHistory = Boolean(history);
+  if (!listCars.length) {
+    list.innerHTML = '<li class="empty">Waiting for drivers to start tracking…</li>';
+    return;
+  }
+  list.querySelector("li.empty")?.remove();
+  const seen = new Set();
+  for (const car of listCars) {
+    seen.add(String(car.id));
+    updateCarRow(ensureCarRow(list, car), car, listHistory);
+  }
+  for (const row of [...list.querySelectorAll("li.car-row[data-id]")]) {
+    if (!seen.has(row.dataset.id)) row.remove();
   }
 }
 
@@ -1699,10 +1758,14 @@ function drawCarTrail(car, { fit = false } = {}) {
 
 async function showCarTrail(id, { fit = false } = {}) {
   const res = await fetch(`/api/cars/${encodeURIComponent(id)}`);
-  const car = await res.json();
+  const car = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(car.error || "Could not load car route");
   visibleTrails.add(id);
   drawCarTrail(car, { fit });
+  if (!trailLayers.has(id)) {
+    visibleTrails.delete(id);
+    throw new Error("No route points yet");
+  }
 }
 
 async function refreshVisibleTrails() {
