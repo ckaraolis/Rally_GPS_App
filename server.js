@@ -1355,6 +1355,32 @@ app.get(
   })
 );
 
+/**
+ * Proxy official rally clock from the Results website (ALGE GPS / Cyprus).
+ * Same payload as Results `/api/official-time`.
+ */
+app.get(
+  "/api/official-time",
+  asyncHandler(async (_req, res) => {
+    const url = `${RESULTS_BASE_URL}/api/official-time`;
+    let upstream;
+    try {
+      upstream = await fetch(url, {
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+      });
+    } catch (err) {
+      return res.status(502).json({
+        ok: false,
+        error: `Results unreachable: ${err.message || "network error"}`,
+      });
+    }
+    const data = await upstream.json().catch(() => ({}));
+    res.set("Cache-Control", "no-store, max-age=0");
+    res.status(upstream.status).json(data);
+  })
+);
+
 app.delete(
   "/api/cars",
   asyncHandler(async (_req, res) => {

@@ -45,6 +45,10 @@ import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.button.MaterialButton
 import com.rallygps.app.databinding.ActivityMainBinding
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
@@ -84,6 +88,25 @@ class MainActivity : AppCompatActivity() {
     private var timingShownSectionId: String? = null
     private var timingShownText: String? = null
     private var timingShownLabel: String? = null
+    private val officialTimeHandler = Handler(Looper.getMainLooper())
+    private var officialTimeCorrectionMs = 0L
+    private var officialTimeSynced = false
+    private var officialTimeSyncing = false
+    private val officialTimeFormat = SimpleDateFormat("HH:mm:ss", Locale.UK).apply {
+        timeZone = TimeZone.getTimeZone("Asia/Nicosia")
+    }
+    private val officialTimeTick = object : Runnable {
+        override fun run() {
+            renderOfficialTime()
+            officialTimeHandler.postDelayed(this, 250L)
+        }
+    }
+    private val officialTimeSync = object : Runnable {
+        override fun run() {
+            syncOfficialTime()
+            officialTimeHandler.postDelayed(this, 30_000L)
+        }
+    }
     private val stageTimeHandler = Handler(Looper.getMainLooper())
     private val stageTimePoll = object : Runnable {
         override fun run() {
@@ -342,6 +365,7 @@ class MainActivity : AppCompatActivity() {
         applyCrewStatusUi()
         maybeHandleStopRequest(intent)
         renderTripMeter()
+        startOfficialTimeClock()
         val resetTrip = View.OnClickListener {
             SessionStore.resetTripMeter(this)
             renderTripMeter(0.0)
@@ -580,6 +604,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         cancelHold()
         stopStageTimePolling()
+        stopOfficialTimeClock()
         stopRedFlagSound()
         stopRedFlagBlink()
         stopRaceBoxLinkPulse()
@@ -680,6 +705,51 @@ class MainActivity : AppCompatActivity() {
         timingShownText = null
         timingShownLabel = null
         renderStageTimeBadge(null, show = false)
+    }
+
+    private fun startOfficialTimeClock() {
+        officialTimeHandler.removeCallbacks(officialTimeTick)
+        officialTimeHandler.removeCallbacks(officialTimeSync)
+        officialTimeHandler.post(officialTimeTick)
+        officialTimeHandler.post(officialTimeSync)
+    }
+
+    private fun stopOfficialTimeClock() {
+        officialTimeHandler.removeCallbacks(officialTimeTick)
+        officialTimeHandler.removeCallbacks(officialTimeSync)
+    }
+
+    private fun renderOfficialTime() {
+        if (!::binding.isInitialized) return
+        val text = if (officialTimeSynced) {
+            officialTimeFormat.format(Date(System.currentTimeMillis() + officialTimeCorrectionMs))
+        } else {
+            "--:--:--"
+        }
+        binding.officialTimeTopValue.text = text
+        binding.officialTimePlateValue.text = text
+        binding.officialTimeStageValue.text = text
+    }
+
+    private fun syncOfficialTime() {
+        if (officialTimeSyncing) return
+        val serverUrl = (session?.serverUrl ?: SessionStore.loadServerUrl(this)).trim()
+        if (serverUrl.isEmpty()) return
+        officialTimeSyncing = true
+        val clientBefore = System.currentTimeMillis()
+        io.execute {
+            val result = runCatching { RallyApi(serverUrl).fetchOfficialTime() }.getOrNull()
+            val clientAfter = System.currentTimeMillis()
+            runOnUiThread {
+                officialTimeSyncing = false
+                if (result == null) return@runOnUiThread
+                val clientMid = clientBefore + (clientAfter - clientBefore) / 2.0
+                officialTimeCorrectionMs =
+                    (result.serverNowMs + result.algeOffsetMs - clientMid).toLong()
+                officialTimeSynced = true
+                renderOfficialTime()
+            }
+        }
     }
 
     private fun pollOfficialStageTime() {
@@ -1583,6 +1653,7 @@ class MainActivity : AppCompatActivity() {
 
         if (landscape) {
             binding.topBar.visibility = View.GONE
+            binding.officialTimePlate.visibility = View.VISIBLE
             binding.settingsBtnTrack.visibility = View.VISIBLE
             binding.trackMainRow.orientation = android.widget.LinearLayout.HORIZONTAL
             val roadLp = binding.roadSectionBox.layoutParams as android.widget.LinearLayout.LayoutParams
@@ -1601,6 +1672,7 @@ class MainActivity : AppCompatActivity() {
             binding.telemetryRow.layoutParams = teleLp
         } else {
             binding.topBar.visibility = View.VISIBLE
+            binding.officialTimePlate.visibility = View.GONE
             binding.settingsBtnTrack.visibility = View.GONE
             binding.trackMainRow.orientation = android.widget.LinearLayout.VERTICAL
             val roadLp = binding.roadSectionBox.layoutParams as android.widget.LinearLayout.LayoutParams

@@ -1906,3 +1906,52 @@ if (TEST_MODE) {
 window.addEventListener("pointerup", cancelAnyHold);
 window.addEventListener("pointercancel", cancelAnyHold);
 window.addEventListener("blur", cancelAnyHold);
+
+const OFFICIAL_TIME_ZONE = "Asia/Nicosia";
+let officialTimeCorrectionMs = 0;
+let officialTimeSynced = false;
+
+function formatOfficialHms(ms) {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: OFFICIAL_TIME_ZONE,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).format(new Date(ms));
+}
+
+function renderOfficialTime() {
+  const text = officialTimeSynced
+    ? formatOfficialHms(Date.now() + officialTimeCorrectionMs)
+    : "--:--:--";
+  for (const el of document.querySelectorAll("[data-official-time]")) {
+    el.textContent = text;
+  }
+}
+
+async function syncOfficialTime() {
+  try {
+    const clientBefore = Date.now();
+    const res = await fetch("/api/official-time", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json().catch(() => ({}));
+    const clientAfter = Date.now();
+    const serverNow = Number(data.serverNowMs);
+    const algeOffset = Number.isFinite(Number(data.algeOffsetMs)) ? Number(data.algeOffsetMs) : 0;
+    if (!Number.isFinite(serverNow)) return;
+    const clientMid = clientBefore + (clientAfter - clientBefore) / 2;
+    officialTimeCorrectionMs = serverNow + algeOffset - clientMid;
+    officialTimeSynced = true;
+    renderOfficialTime();
+  } catch {
+    /* keep last correction */
+  }
+}
+
+renderOfficialTime();
+void syncOfficialTime();
+setInterval(renderOfficialTime, 250);
+setInterval(() => {
+  void syncOfficialTime();
+}, 30000);

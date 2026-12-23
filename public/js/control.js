@@ -7,7 +7,13 @@ L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/
 const markers = new Map();
 const routeLayers = new Map();
 const trailLayers = new Map();
+const trailTimeLayers = new Map();
 const visibleTrails = new Set();
+const visibleTrailTimes = new Set();
+const STAGE_TIME_MARK_MS = 10_000;
+const STAGE_MATCH_M = 80;
+const FINISH_PASS_RADIUS_M = 55;
+const FINISH_PROGRESS_MIN = 0.85;
 let fittedOnce = false;
 let fittedRouteOnce = false;
 let latestCars = [];
@@ -1603,6 +1609,7 @@ function ensureCarRow(list, car) {
       <small class="section-line"></small>
       <div class="car-actions">
         <button type="button" class="mini-toggle" data-route="${escapeHtml(id)}">Show route</button>
+        <button type="button" class="mini-toggle" data-times="${escapeHtml(id)}" hidden>Times</button>
         <a class="mini-toggle gpx-link" download hidden>GPX</a>
         <button type="button" class="mini-toggle" data-refresh="${escapeHtml(id)}" hidden>Refresh</button>
       </div>
@@ -1620,8 +1627,22 @@ function updateCarRow(row, car, history) {
   const status = row.querySelector(".car-status");
   const section = row.querySelector(".section-line");
   const routeBtn = row.querySelector("button[data-route]");
+  let timesBtn = row.querySelector("button[data-times]");
   const gpx = row.querySelector(".gpx-link");
   const refreshBtn = row.querySelector("button[data-refresh]");
+  if (!timesBtn) {
+    const actions = row.querySelector(".car-actions");
+    if (actions) {
+      timesBtn = document.createElement("button");
+      timesBtn.type = "button";
+      timesBtn.className = "mini-toggle";
+      timesBtn.setAttribute("data-times", String(car.id));
+      timesBtn.hidden = true;
+      timesBtn.textContent = "Times";
+      if (routeBtn?.nextSibling) actions.insertBefore(timesBtn, routeBtn.nextSibling);
+      else actions.appendChild(timesBtn);
+    }
+  }
   if (dot) dot.style.background = color;
   if (title) title.textContent = `#${car.carNumber} ${car.driverName}`;
   if (status) status.innerHTML = carStatusHtml(car);
@@ -1630,6 +1651,13 @@ function updateCarRow(row, car, history) {
     routeBtn.disabled = !hasTrail;
     routeBtn.classList.toggle("active", showing);
     routeBtn.textContent = showing ? "Hide route" : "Show route";
+  }
+  if (timesBtn) {
+    const showingTimes = visibleTrailTimes.has(car.id);
+    timesBtn.hidden = !hasTrail;
+    timesBtn.disabled = !hasTrail;
+    timesBtn.classList.toggle("active", showingTimes);
+    timesBtn.textContent = showingTimes ? "Hide times" : "Times";
   }
   if (gpx) {
     const showGpx = hasTrail && !history;
@@ -1664,6 +1692,22 @@ function bindCarList() {
         }
       } catch (err) {
         routeBtn.textContent = err.message || "Route failed";
+        return;
+      }
+      renderList(listCars, { history: listHistory });
+      return;
+    }
+
+    const timesBtn = event.target.closest("button[data-times]");
+    if (timesBtn && list.contains(timesBtn)) {
+      event.stopPropagation();
+      if (timesBtn.disabled) return;
+      const id = timesBtn.getAttribute("data-times");
+      try {
+        if (visibleTrailTimes.has(id)) hideTrailTimes(id);
+        else await showTrailTimes(id);
+      } catch (err) {
+        timesBtn.textContent = err.message || "Times failed";
         return;
       }
       renderList(listCars, { history: listHistory });
@@ -1729,12 +1773,323 @@ function renderList(cars, { history = false } = {}) {
   }
 }
 
+function hideTrailTimes(id) {
+  visibleTrailTimes.delete(id);
+  const layer = trailTimeLayers.get(id);
+  if (layer) {
+    layer.eachLayer((child) => {
+      child.closeTooltip?.();
+      child.unbindTooltip?.();
+    });
+    map.removeLayer(layer);
+    trailTimeLayers.delete(id);
+  }
+}
+
 function hideCarTrail(id) {
   visibleTrails.delete(id);
+  hideTrailTimes(id);
   const layer = trailLayers.get(id);
   if (layer) {
     map.removeLayer(layer);
     trailLayers.delete(id);
+  }
+}
+
+function toRad(d) {
+  return (d * Math.PI) / 180;
+}
+
+function trailHaversineMeters(a, b) {
+  const dLat = toRad(b.lat - a.lat);
+  const dLon = toRad(b.lon - a.lon);
+  const lat1 = toRad(a.lat);
+  const lat2 = toRad(b.lat);
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+function trailLocalXY(lat, lon, refLat) {
+  return {
+    x: toRad(lon) * Math.cos(toRad(refLat)) * 6371000,
+    y: toRad(lat) * 6371000,
+  };
+}
+
+function trailDistToSegmentMeters(p, a, b) {
+  const P = trailLocalXY(p.lat, p.lon, p.lat);
+  const A = trailLocalXY(a.lat, a.lon, p.lat);
+  const B = trailLocalXY(b.lat, b.lon, p.lat);
+  const abx = B.x - A.x;
+  const aby = B.y - A.y;
+  const apx = P.x - A.x;
+  const apy = P.y - A.y;
+  const ab2 = abx * abx + aby * aby;
+  if (ab2 < 1e-6) return trailHaversineMeters(p, a);
+  let t = (apx * abx + apy * aby) / ab2;
+  t = Math.max(0, Math.min(1, t));
+  return trailHaversineMeters(p, {
+    lat: a.lat + (b.lat - a.lat) * t,
+    lon: a.lon + (b.lon - a.lon) * t,
+  });
+}
+
+function trailDistanceToLineMeters(point, coords) {
+  if (!coords || coords.length < 2) return Infinity;
+  let min = Infinity;
+  for (let i = 0; i < coords.length - 1; i++) {
+    const d = trailDistToSegmentMeters(point, coords[i], coords[i + 1]);
+    if (d < min) min = d;
+  }
+  return min;
+}
+
+function trailProgressAlongPath(point, coords, maxDistM = 120) {
+  if (!point || !coords || coords.length < 2) return null;
+  const segLens = [];
+  let total = 0;
+  for (let i = 0; i < coords.length - 1; i++) {
+    const len = trailHaversineMeters(coords[i], coords[i + 1]);
+    segLens.push(len);
+    total += len;
+  }
+  if (total < 1) return null;
+  let bestDist = Infinity;
+  let bestAlong = 0;
+  let alongBase = 0;
+  for (let i = 0; i < coords.length - 1; i++) {
+    const a = coords[i];
+    const b = coords[i + 1];
+    const P = trailLocalXY(point.lat, point.lon, point.lat);
+    const A = trailLocalXY(a.lat, a.lon, point.lat);
+    const B = trailLocalXY(b.lat, b.lon, point.lat);
+    const abx = B.x - A.x;
+    const aby = B.y - A.y;
+    const ab2 = abx * abx + aby * aby;
+    let t = 0;
+    if (ab2 >= 1e-6) {
+      t = Math.max(0, Math.min(1, ((P.x - A.x) * abx + (P.y - A.y) * aby) / ab2));
+    }
+    const closest = {
+      lat: a.lat + (b.lat - a.lat) * t,
+      lon: a.lon + (b.lon - a.lon) * t,
+    };
+    const dist = trailHaversineMeters(point, closest);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestAlong = alongBase + segLens[i] * t;
+    }
+    alongBase += segLens[i];
+  }
+  if (bestDist > maxDistM) return null;
+  return { fraction: bestAlong / total, nearestDistM: bestDist };
+}
+
+function rallyStages() {
+  return (allSections || []).filter(
+    (section) =>
+      section &&
+      section.type === "stage" &&
+      section.active !== false &&
+      !section.synthetic &&
+      section.geometryType !== "Polygon" &&
+      Array.isArray(section.coordinates) &&
+      section.coordinates.length >= 2
+  );
+}
+
+function stageForTrailPoint(point) {
+  let best = null;
+  let bestDist = Infinity;
+  for (const stage of rallyStages()) {
+    const dist = trailDistanceToLineMeters(point, stage.coordinates);
+    if (dist <= STAGE_MATCH_M && dist < bestDist) {
+      best = stage;
+      bestDist = dist;
+    }
+  }
+  return best;
+}
+
+function officialTrailMs(ts) {
+  const t = Number(ts);
+  if (!Number.isFinite(t)) return null;
+  return t + (officialTimeSynced ? officialTimeCorrectionMs : 0);
+}
+
+function formatTrailTime(ts, { tenths = false } = {}) {
+  const ms = officialTrailMs(ts);
+  if (ms == null) return "—";
+  const clock = formatOfficialHms(ms);
+  if (!tenths) return clock;
+  const tenth = Math.floor((((ms % 1000) + 1000) % 1000) / 100);
+  return `${clock}.${tenth}`;
+}
+
+function closestApproachOnSegment(a, b, target) {
+  const P = trailLocalXY(target.lat, target.lon, target.lat);
+  const A = trailLocalXY(a.lat, a.lon, target.lat);
+  const B = trailLocalXY(b.lat, b.lon, target.lat);
+  const abx = B.x - A.x;
+  const aby = B.y - A.y;
+  const ab2 = abx * abx + aby * aby;
+  let t = 0;
+  if (ab2 >= 1e-6) {
+    t = Math.max(0, Math.min(1, ((P.x - A.x) * abx + (P.y - A.y) * aby) / ab2));
+  }
+  const point = {
+    lat: a.lat + (b.lat - a.lat) * t,
+    lon: a.lon + (b.lon - a.lon) * t,
+  };
+  const tsA = Number(a.ts);
+  const tsB = Number(b.ts);
+  const ts =
+    Number.isFinite(tsA) && Number.isFinite(tsB) ? tsA + (tsB - tsA) * t : tsB || tsA;
+  return { t, point, dist: trailHaversineMeters(point, target), ts };
+}
+
+function findStageFinishPasses(trail) {
+  const passes = [];
+  for (const stage of rallyStages()) {
+    const coords = stage.coordinates;
+    const finish = coords[coords.length - 1];
+    let best = null;
+    let lastOnStage = null;
+    for (let i = 0; i < trail.length; i++) {
+      const point = trail[i];
+      const progress = trailProgressAlongPath(point, coords, 120);
+      if (progress) lastOnStage = { point, progress, index: i };
+      if (i === 0) continue;
+      const prev = trail[i - 1];
+      const prevProgress = trailProgressAlongPath(prev, coords, 120);
+      const maxFrac = Math.max(progress?.fraction || 0, prevProgress?.fraction || 0);
+      if (maxFrac < FINISH_PROGRESS_MIN) continue;
+      const hit = closestApproachOnSegment(prev, point, finish);
+      if (hit.dist > FINISH_PASS_RADIUS_M) continue;
+      if (!best || hit.dist < best.dist) {
+        best = {
+          stage,
+          finish,
+          dist: hit.dist,
+          ts: hit.ts,
+          lat: finish.lat,
+          lon: finish.lon,
+        };
+      }
+    }
+    if (!best && lastOnStage && lastOnStage.progress.fraction >= 0.92) {
+      const dist = trailHaversineMeters(lastOnStage.point, finish);
+      if (dist <= 90) {
+        best = {
+          stage,
+          finish,
+          dist,
+          ts: lastOnStage.point.ts,
+          lat: finish.lat,
+          lon: finish.lon,
+        };
+      }
+    }
+    if (best && Number.isFinite(Number(best.ts))) passes.push(best);
+  }
+  return passes;
+}
+
+function drawTrailTimes(car) {
+  const id = car.id;
+  hideTrailTimes(id);
+  visibleTrailTimes.add(id);
+  const trail = Array.isArray(car.trail) ? car.trail : [];
+  if (trail.length < 2) return;
+  const group = L.layerGroup();
+  const color = markerColor(car) || car.color || "#3d7dff";
+  let lastMarkTs = null;
+  let lastStageId = null;
+  for (const point of trail) {
+    const ts = Number(point.ts);
+    if (!Number.isFinite(ts)) continue;
+    const stage = stageForTrailPoint(point);
+    if (!stage) {
+      lastStageId = null;
+      lastMarkTs = null;
+      continue;
+    }
+    const entered = stage.id !== lastStageId;
+    const due = lastMarkTs == null || ts - lastMarkTs >= STAGE_TIME_MARK_MS;
+    if (!entered && !due) continue;
+    lastStageId = stage.id;
+    lastMarkTs = ts;
+    const label = formatTrailTime(ts);
+    L.circleMarker([point.lat, point.lon], {
+      radius: 4,
+      color: "#10110f",
+      weight: 1,
+      fillColor: color,
+      fillOpacity: 0.95,
+    })
+      .bindTooltip(label, {
+        permanent: true,
+        direction: "top",
+        offset: [0, -6],
+        className: "trail-time-tip",
+      })
+      .addTo(group);
+  }
+  for (const pass of findStageFinishPasses(trail)) {
+    const stageName = pass.stage.label || pass.stage.name || "Stage";
+    const label = `FINISH ${formatTrailTime(pass.ts, { tenths: true })}`;
+    L.circleMarker([pass.lat, pass.lon], {
+      radius: 8,
+      color: "#10110f",
+      weight: 2,
+      fillColor: "#ffc14a",
+      fillOpacity: 1,
+    })
+      .bindTooltip(`${escapeHtml(stageName)}<br>${label}`, {
+        permanent: true,
+        direction: "right",
+        offset: [8, 0],
+        className: "trail-finish-tip",
+      })
+      .addTo(group);
+  }
+  if (!group.getLayers().length) {
+    visibleTrailTimes.delete(id);
+    return;
+  }
+  group.addTo(map);
+  trailTimeLayers.set(id, group);
+}
+
+async function loadCarTrail(id) {
+  if (listHistory) {
+    const car = listCars.find((c) => c.id === id);
+    if (!car) throw new Error("Car not found");
+    return car;
+  }
+  const res = await fetch(`/api/cars/${encodeURIComponent(id)}`);
+  const car = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(car.error || "Could not load car route");
+  return car;
+}
+
+async function showTrailTimes(id) {
+  if (!rallyStages().length) await refreshSections();
+  const car = await loadCarTrail(id);
+  if (!visibleTrails.has(id)) {
+    visibleTrails.add(id);
+    drawCarTrail(car, { fit: true });
+    if (!trailLayers.has(id)) {
+      visibleTrails.delete(id);
+      throw new Error("No route points yet");
+    }
+  }
+  drawTrailTimes(car);
+  if (!trailTimeLayers.has(id)) {
+    visibleTrailTimes.delete(id);
+    throw new Error("No stage times yet");
   }
 }
 
@@ -1754,6 +2109,7 @@ function drawCarTrail(car, { fit = false } = {}) {
   if (fit) {
     map.fitBounds(trailLayers.get(car.id).getBounds(), { padding: [40, 40], maxZoom: 15 });
   }
+  if (visibleTrailTimes.has(car.id)) drawTrailTimes(car);
 }
 
 async function showCarTrail(id, { fit = false } = {}) {
@@ -2071,9 +2427,56 @@ window.addEventListener("hashchange", () => {
   showControlPage(currentControlPage());
 });
 
+const OFFICIAL_TIME_ZONE = "Asia/Nicosia";
+let officialTimeCorrectionMs = 0;
+let officialTimeSynced = false;
+
+function formatOfficialHms(ms) {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: OFFICIAL_TIME_ZONE,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).format(new Date(ms));
+}
+
+function renderOfficialTime() {
+  const el = document.getElementById("officialTimeHq");
+  if (!el) return;
+  el.textContent = officialTimeSynced
+    ? formatOfficialHms(Date.now() + officialTimeCorrectionMs)
+    : "--:--:--";
+}
+
+async function syncOfficialTime() {
+  try {
+    const clientBefore = Date.now();
+    const res = await fetch("/api/official-time", { cache: "no-store" });
+    if (!res.ok) return;
+    const data = await res.json().catch(() => ({}));
+    const clientAfter = Date.now();
+    const serverNow = Number(data.serverNowMs);
+    const algeOffset = Number.isFinite(Number(data.algeOffsetMs)) ? Number(data.algeOffsetMs) : 0;
+    if (!Number.isFinite(serverNow)) return;
+    const clientMid = clientBefore + (clientAfter - clientBefore) / 2;
+    officialTimeCorrectionMs = serverNow + algeOffset - clientMid;
+    officialTimeSynced = true;
+    renderOfficialTime();
+  } catch {
+    /* keep last correction */
+  }
+}
+
 ensureControlAuth().then(async (ok) => {
   if (!ok) return;
   showControlPage(currentControlPage());
+  renderOfficialTime();
+  void syncOfficialTime();
+  setInterval(renderOfficialTime, 250);
+  setInterval(() => {
+    void syncOfficialTime();
+  }, 30000);
   await refreshRallies();
   refresh();
   refreshSections();

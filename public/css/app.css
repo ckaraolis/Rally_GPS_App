@@ -204,6 +204,43 @@ code { font-family: var(--mono); font-size: 0.9em; }
   gap: 12px;
   flex-wrap: wrap;
 }
+.official-time {
+  display: grid;
+  gap: 1px;
+  justify-items: end;
+  line-height: 1.05;
+}
+.official-time small {
+  color: var(--muted);
+  font-size: 0.68rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.official-time strong {
+  color: var(--amber);
+  font-family: var(--mono);
+  font-size: 1.15rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+.official-time-top {
+  margin-left: auto;
+}
+.official-time-plate,
+.official-time-stage {
+  display: none;
+}
+.official-time-stage {
+  align-content: center;
+  padding: 4px 10px;
+  border-left: 1px solid color-mix(in srgb, var(--stop) 35%, transparent);
+}
+.official-time-stage strong {
+  font-size: 1.05rem;
+}
+.control-official-time {
+  margin-left: auto;
+}
 .driver-top .secure-note {
   flex: 1 1 100%;
 }
@@ -277,7 +314,15 @@ input {
   text-transform: uppercase;
 }
 .plate span:first-child { color: var(--amber); flex: 0 0 auto; }
-.plate span:last-child {
+.plate .official-time-plate {
+  flex: 0 0 auto;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.plate .official-time-plate strong {
+  font-size: 1.05rem;
+}
+.plate #plateName {
   flex: 1 1 auto;
   min-width: 0;
   text-align: right;
@@ -780,6 +825,28 @@ body:has(#stagePanel:not(.hidden)) .driver-top .settings-gear {
   font-family: "Barlow Condensed", sans-serif;
   min-width: 120px;
   color: #111;
+}
+.trail-time-tip,
+.trail-finish-tip {
+  background: rgba(16, 17, 15, 0.88);
+  border: 1px solid rgba(255, 193, 74, 0.55);
+  color: #ffc14a;
+  font-family: "Share Tech Mono", ui-monospace, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  padding: 1px 5px;
+  box-shadow: none;
+}
+.trail-finish-tip {
+  border-color: #ffc14a;
+  color: #fff4cc;
+  font-size: 12px;
+}
+.leaflet-tooltip-top.trail-time-tip::before,
+.leaflet-tooltip-right.trail-finish-tip::before {
+  border-top-color: rgba(16, 17, 15, 0.88);
+  border-right-color: rgba(16, 17, 15, 0.88);
 }
 .car-popup strong {
   font-size: 1.2rem;
@@ -1443,6 +1510,10 @@ img.kmz-ge-icon,
   }
   .driver-top { display: none; }
   .settings-gear-float { display: block; }
+  .official-time-plate,
+  .official-time-stage {
+    display: grid;
+  }
 
   .panel {
     display: flex;

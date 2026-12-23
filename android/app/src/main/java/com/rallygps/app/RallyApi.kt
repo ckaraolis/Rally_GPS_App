@@ -268,6 +268,29 @@ class RallyApi(baseUrl: String) {
         }
     }
 
+    /** Official Results rally clock (ALGE GPS / Cyprus). */
+    fun fetchOfficialTime(): OfficialTimeResult {
+        val request = Request.Builder()
+            .url("$root/api/official-time")
+            .get()
+            .build()
+        client.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            val json = runCatching { JSONObject(text) }.getOrElse { JSONObject() }
+            if (!response.isSuccessful) {
+                throw IllegalStateException(json.optString("error", "Official time failed (${response.code})"))
+            }
+            val serverNow = json.optLong("serverNowMs", Long.MIN_VALUE)
+            if (serverNow == Long.MIN_VALUE) {
+                throw IllegalStateException("Official time missing")
+            }
+            return OfficialTimeResult(
+                serverNowMs = serverNow,
+                algeOffsetMs = json.optLong("algeOffsetMs", 0L)
+            )
+        }
+    }
+
     fun stop(id: String, token: String, code: String? = null) {
         val payload = JSONObject()
             .put("id", id)
@@ -318,4 +341,9 @@ data class StageTimeResult(
     val chipLabel: String? = null,
     val stageHeading: String? = null,
     val error: String? = null
+)
+
+data class OfficialTimeResult(
+    val serverNowMs: Long,
+    val algeOffsetMs: Long = 0L
 )
